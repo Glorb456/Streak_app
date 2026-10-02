@@ -1,6 +1,7 @@
 import React from 'react'
 import { todayIso } from '../dates.js'
 import { useDragOrder } from '../useDragOrder.js'
+import Haptic from './Haptic.jsx'
 import NoteIcon, { hasNotes } from './NoteIcon.jsx'
 
 // Mobile-only (shown via CSS below 640px): full-size, scrollable list of the
@@ -31,6 +32,7 @@ export default function DayTaskList({
         <span>Tasks — {label}</span>
         <button className="day-list-add" onClick={() => onNewTask(selectedDay)}>
           + Add
+          <Haptic />
         </button>
       </div>
       <div className="day-list-items">
@@ -55,11 +57,17 @@ export default function DayTaskList({
               // which would open the task that was just dropped.
               onClick={() => { if (!wasDragged()) onEditTask(t) }}
             >
+              {/* First child: the circle and the ☰ handle are positioned so
+                  they stay above it, which leaves the text and the chip as
+                  the part of the row that ticks for "open". */}
+              <Haptic />
               <button
                 className="check-circle"
                 onClick={(e) => { e.stopPropagation(); onToggleTask(t) }}
                 aria-label="toggle done"
-              />
+              >
+                <Haptic kind={t.done ? 'light' : 'heavy'} />
+              </button>
               <span className="task-desc">
                 {t.description || '(untitled)'}
                 {hasNotes(t) && <NoteIcon />}

@@ -4,14 +4,20 @@
 // redirect to a live backup. Everything the old README warned a service
 // worker would fight is excluded up front:
 //
-//   - /api and /notes are never touched, so the 5s poll and both backends
-//     always hit the network,
+//   - /api, /notes and /send are never touched, so the 5s poll and every
+//     backend always hit the network, and the other two apps are their own,
 //   - /oauth2 is never touched, and redirect responses are passed through
 //     uncached, so login flows behave exactly as before,
 //   - only same-origin GETs are considered at all.
 //
 // Strategy is network-first: online behaviour is byte-for-byte what the
 // server serves; the cache only ever answers when the network cannot.
+//
+// This file itself must stay outside oauth2-proxy's auth (--skip-auth-route
+// in docker-compose.yml). The browser re-fetches it after every navigation to
+// look for an update, logged out included, and behind auth that fetch starts
+// a login of its own that replaces the CSRF cookie of the one the user is
+// in the middle of — every phone login then ended in a 403 at the callback.
 
 const CACHE = 'streak-shell-v1'
 // Dropped in the cache when a navigation is answered from it, so the page can
@@ -32,7 +38,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin) return
   const p = url.pathname
-  if (p.startsWith('/api') || p.startsWith('/oauth2') || p.startsWith('/notes')) return
+  if (p.startsWith('/api') || p.startsWith('/oauth2') || p.startsWith('/notes') || p.startsWith('/send')) return
   e.respondWith(networkFirst(e.request))
 })
 

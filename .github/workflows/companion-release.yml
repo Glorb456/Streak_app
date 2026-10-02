@@ -63,6 +63,12 @@ jobs:
         working-directory: companion
         run: npm install --no-audit --no-fund
 
+      # stack.js is what installs, updates and re-roles every node; a broken
+      # one must not ship in an installer.
+      - name: Unit tests
+        working-directory: companion
+        run: npm test
+
       # deb for Ubuntu / Debian / Linux Mint (the targets this is built for),
       # AppImage as the run-anywhere fallback. Both come from the same
       # electron-builder config in companion/package.json.

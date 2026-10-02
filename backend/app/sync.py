@@ -365,6 +365,168 @@ async def restore_conflict(conn, conflict_id: int) -> bool:
     return True
 
 
+# ---------------------------------------------------------------- first sync
+#
+# A backup normally starts empty (db.py skips the seed for it) and simply
+# receives the host's rows. But a node that already holds data — a standalone
+# companion install, or a host being turned into someone's backup, with "merge"
+# chosen — meets the host holding its own copies of the same things under
+# different uids. Left alone, the first merge would push all of them across:
+# every seed category twice on the host, stock settings stamped at install time
+# beating the host's older real ones, and a seed daily task with no completions
+# reading as missed on every past day, which wipes out the host's streak.
+# adopt_host_identities() runs once, before this node's first-ever pull, to
+# prevent that. Its rule is "the host wins": a local category or daily task
+# with the same name as a host row takes that row's uid (so the two are one row
+# from then on) and is stamped older than anything, so the pull that follows
+# overwrites it with the host's version; the same goes for every setting the
+# host has. Everything else local is kept and pushed as usual.
+
+# What 002_seed.sql creates, as (name, colour). A local row still exactly like
+# this, never used, and with no namesake on the host is dropped rather than
+# pushed: it is a stock example, and pushing it would bring back seed rows the
+# host deleted long ago. test_sync.py pins these against the seed file.
+SEED_CATEGORIES = {
+    ("Math", "#4caf50"), ("History", "#42a5f5"), ("Science", "#3f51b5"),
+    ("Gym", "#ab47bc"), ("Personal", "#8e1c1c"),
+}
+SEED_DAILY_TASKS = {("Exercise", "#cde8d0"), ("Read 30 min", "#cfe3f7")}
+
+# Older than anything a host can hold, so the host's version always wins.
+_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+
+
+async def is_first_sync(conn) -> bool:
+    """True until this node has completed a pull from any upstream."""
+    return not await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM sync_peers WHERE last_pull IS NOT NULL)"
+    )
+
+
+def _norm(name) -> str:
+    return (name or "").strip().casefold()
+
+
+async def adopt_host_identities(conn, host: dict, today: dt.date | None = None) -> dict:
+    """Ready a node that already holds data for its first merge with a host.
+
+    `host` is the host's full export (the first pull asks for everything).
+    Runs before import_changes() applies that same payload. Idempotent: rows
+    already carrying a host uid are left alone, so a retried first cycle is
+    harmless. A node with an empty database (a fresh backup) changes nothing.
+    """
+    from .routers.daily import STREAK_WINDOW_DAYS
+
+    today = today or dt.date.today()
+    tables = host.get("tables", {})
+    stats = {"adopted": 0, "dropped": 0, "backfilled": 0, "settings": 0}
+    remap: dict[str, str] = {}  # old local daily-task uid -> host uid
+
+    async with conn.transaction():
+        # Under the sync flag the touch trigger leaves our updated_at alone
+        # and the delete trigger records no tombstone for a dropped seed row
+        # (the host never knew its uid, so there is nothing to propagate).
+        await conn.execute("SET LOCAL streak.sync = 'on'")
+
+        for name, prefer_same_active in (("categories", False), ("daily_tasks", True)):
+            host_rows = sorted(tables.get(name, []), key=lambda r: r.get("position") or 0)
+            host_uids = {r["uid"] for r in host_rows}
+            cols = "id, uid, name, color" + (", active, days_mask" if name == "daily_tasks" else "")
+            local_rows = await conn.fetch(f"SELECT {cols} FROM {name} ORDER BY position, id")
+            present = {str(r["uid"]) for r in local_rows}
+            free: dict[str, list] = {}
+            for r in host_rows:
+                if r["uid"] not in present:
+                    free.setdefault(_norm(r["name"]), []).append(r)
+
+            for row in local_rows:
+                if str(row["uid"]) in host_uids:
+                    continue  # already the host's row
+                candidates = free.get(_norm(row["name"]), [])
+                match = None
+                if prefer_same_active:
+                    match = next((c for c in candidates if c.get("active") == row["active"]), None)
+                if match is None and candidates:
+                    match = candidates[0]
+                if match is not None:
+                    candidates.remove(match)
+                    await conn.execute(
+                        f"UPDATE {name} SET uid = $1, updated_at = $2 WHERE id = $3",
+                        uuidlib.UUID(match["uid"]), _EPOCH, row["id"],
+                    )
+                    if name == "daily_tasks":
+                        remap[str(row["uid"])] = match["uid"]
+                    stats["adopted"] += 1
+                    continue
+
+                if name == "categories":
+                    pristine = (row["name"], row["color"]) in SEED_CATEGORIES and not await conn.fetchval(
+                        "SELECT EXISTS (SELECT 1 FROM tasks WHERE category_id = $1) "
+                        "OR EXISTS (SELECT 1 FROM projects WHERE category_id = $1)",
+                        row["id"],
+                    )
+                else:
+                    pristine = (
+                        (row["name"], row["color"]) in SEED_DAILY_TASKS
+                        and row["active"] and row["days_mask"] == 127
+                        and not await conn.fetchval(
+                            "SELECT EXISTS (SELECT 1 FROM daily_task_completions "
+                            "WHERE daily_task_id = $1)", row["id"],
+                        )
+                    )
+                if pristine:
+                    await conn.execute(f"DELETE FROM {name} WHERE id = $1", row["id"])
+                    stats["dropped"] += 1
+                    continue
+
+                if name == "daily_tasks":
+                    # Joining the host is, from the host's side, creating this
+                    # task — so give it the same backfill a create gets: done on
+                    # every scheduled day before it was first used here (or
+                    # before today, if it never was). Days since then keep this
+                    # node's real record. Kept inside the streak window; a
+                    # task created through the API is already covered and this
+                    # adds nothing for it.
+                    first_day = await conn.fetchval(
+                        "SELECT min(day) FROM daily_task_completions WHERE daily_task_id = $1",
+                        row["id"],
+                    )
+                    end = (first_day or today) - dt.timedelta(days=1)
+                    start = max(end - dt.timedelta(days=STREAK_WINDOW_DAYS - 1),
+                                today - dt.timedelta(days=STREAK_WINDOW_DAYS))
+                    if start <= end:
+                        await conn.execute(db.sql("daily_completions_backfill"),
+                                           row["id"], start, end)
+                        stats["backfilled"] += 1
+
+        host_keys = [s["key"] for s in host.get("settings", [])]
+        if host_keys:
+            res = await conn.execute(
+                "UPDATE settings SET updated_at = $1 WHERE key = ANY($2::text[])",
+                _EPOCH, host_keys,
+            )
+            stats["settings"] = int(res.split()[-1])
+
+        # The one setting that names rows by uid. If the host has its own it
+        # wins anyway; if not, ours is about to be pushed and must name the
+        # adopted tasks by their new uids.
+        if remap and "streak_viewer_hidden" not in host_keys:
+            value = await conn.fetchval(
+                "SELECT value FROM settings WHERE key = 'streak_viewer_hidden'"
+            )
+            try:
+                hidden = json.loads(value) if value else None
+            except ValueError:
+                hidden = None
+            if isinstance(hidden, list):
+                await conn.execute(
+                    "UPDATE settings SET value = $1 WHERE key = 'streak_viewer_hidden'",
+                    json.dumps([remap.get(u, u) for u in hidden]),
+                )
+
+    return stats
+
+
 # ------------------------------------------------------------------- engine
 
 status: dict = {
@@ -401,9 +563,23 @@ async def _get_peer(conn, peer):
 async def sync_cycle():
     """One pull+push round with the upstream node, tasks DB then notes."""
     async with db.pool().acquire() as conn:
+        first = await is_first_sync(conn)
         marks = await _get_peer(conn, SYNC_UPSTREAM)
 
         async with _client() as http:
+            if first and NOTES_INTERNAL_URL:
+                from . import notesync
+
+                # "The host wins" for the notebook's ordering/colour sidecar
+                # too: ours is almost certainly the newer file, and as the
+                # newer one it would replace the host's section order and
+                # colours wholesale. (Pages need nothing — a page on both
+                # sides keeps a "(conflict …)" copy, so none is lost.) Done
+                # first, so a notes container that isn't up yet fails the
+                # cycle before anything is pulled and the retry still counts
+                # as the first sync.
+                await notesync.yield_meta(http, f"{NOTES_INTERNAL_URL}/api/notes/sync")
+
             # Pull: host's changes since our last pull, merged in locally.
             r = await http.get(
                 f"{SYNC_UPSTREAM}/api/sync/peer/export",
@@ -411,6 +587,13 @@ async def sync_cycle():
             )
             r.raise_for_status()
             payload = r.json()
+            if first:
+                # last_pull is necessarily empty here, so this is the host's
+                # full export — exactly what the adoption needs to see.
+                stats = await adopt_host_identities(conn, payload)
+                status["first_sync"] = {
+                    **stats, "at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                }
             payload["since"] = _enc(marks["last_pull"])
             await import_changes(conn, payload, peer=SYNC_UPSTREAM)
             await conn.execute(

@@ -16,6 +16,12 @@ Open http://localhost:3000 (or `http://<server-ip>:3000` from other devices
 on your wifi). Ports were chosen to avoid the Nextcloud (8080) and ARK
 containers; Postgres and the API are not exposed outside the compose network.
 
+On a Windows or Linux desktop the [Streak Companion](companion/README.md) does
+all of this for you, and its **Standalone** mode makes that one computer the
+whole setup: the app on `127.0.0.1:3000` only, no Google login, no other
+machine. (By hand, that is `FRONTEND_PUBLISH=127.0.0.1:3000` and
+`OAUTH_PROXY_REPLICAS=0` in `.env` — see `.env.example`.)
+
 ## Architecture
 
 ```
@@ -24,6 +30,7 @@ backend/    FastAPI; every query and schema init is an individual .sql file
             in backend/app/sql/ (init/ runs at startup, queries/ loaded by name)
 db          PostgreSQL 16, data in the streak_pgdata volume
 notes/      Streak Notes — a second, independent app (see notes/README.md)
+send/       Streak Send — a third: text and files between devices (send/README.md)
 ```
 
 - **Sync**: the app loads everything once, the blue Sync button re-fetches,
@@ -55,8 +62,12 @@ notes/      Streak Notes — a second, independent app (see notes/README.md)
   between the desktop and the phone.
 - **Settings** (profile picture, top right): category colors, daily tasks +
   colors + which weekdays each one runs on, background color. Turning every day
-  off parks a daily task without deleting it. **Launch Streak notes** at the
-  bottom of that menu switches apps.
+  off parks a daily task without deleting it. **Streak Viewer** is a checklist
+  of the daily tasks: only the checked ones color the calendar, so you can see
+  the streak of one habit on its own. It changes the colors only — the streak
+  number and the daily bar still count every task — and new daily tasks start
+  out checked. **Launch Streak notes** and **Launch Streak Send** at the
+  bottom of that menu switch apps.
 
 ## Sticky notes
 
@@ -90,6 +101,19 @@ Get there from **Settings → Launch Streak notes**, and back from the gear icon
 in the notes top right → **Launch Streak**. Full details in
 [notes/README.md](notes/README.md).
 
+## Streak Send
+
+A chat window with nobody else in it, at `/send/`, for getting text and files
+from one device to another. Text up to 200 characters is a bubble, and longer
+text becomes a downloadable `.txt`. Images show in the chat. Any other file
+shows as its name with a download icon. Everything lives only on the host, in
+the `streak_send` volume, and is deleted after 7 days (change it with the
+gear → **Change clear time**). **Clear history** deletes all of it from the
+host at once. Send is not synced to backups or included in buddy snapshots.
+
+Get there from **Settings → Launch Streak Send** or from the gear in Streak
+Notes. Full details in [send/README.md](send/README.md).
+
 ## Install on iOS / iPadOS
 
 Open the **Tailscale Funnel URL** (not `:3000` — the LAN path skips auth, so an
@@ -119,6 +143,10 @@ caches only the app shell, never touches `/api`, `/oauth2` or `/notes`, and
 answers only when the network can't. It exists so the installed app can still
 *open* while its origin is down and walk the failover chain (below); online
 behaviour — the 5 s poll and oauth2-proxy's redirects included — is untouched.
+The script itself is served without auth (`--skip-auth-route=^/sw\.js$`):
+browsers re-fetch it after every navigation to check for updates, and behind
+oauth2-proxy that logged-out fetch started a second Google login that broke the
+first one, so every phone login ended in a 403 at `/oauth2/callback`.
 
 ## Backups, failover & buddy backup
 
@@ -140,7 +168,8 @@ web clients try, in order, and stop at the first one that answers:
   resort). Rows travel by globally-unique `uid`, merge is last-writer-wins on
   `updated_at`, deletes carry tombstones, and the notes notebook syncs
   file-by-file with the same rules. Machine-to-machine calls use a pre-shared
-  `SYNC_TOKEN` (`/api/sync/peer/*` — the only routes oauth2-proxy skips);
+  `SYNC_TOKEN` (`/api/sync/peer/*` and `/api/notes/sync/*` — the only API
+  routes oauth2-proxy skips);
   humans still sign in with Google exactly as before, on every node.
 
 - **Failover.** Inside the app: **Settings → Backups & failover**, one URL
@@ -157,9 +186,19 @@ web clients try, in order, and stop at the first one that answers:
 
 - **Windows and Linux machines** (Ubuntu / Debian / Mint) run all of this
   through the native [Streak Companion](companion/README.md) app: installs
-  the stack from GitHub, keeps it updated (`git pull` + rebuild, daily or on
-  demand), shows the app in its own window, and sets up buddy mirrors by
-  pasting two files. Ships as a Windows installer and a `.deb` / AppImage.
+  the stack from GitHub as a standalone machine, a backup or a host, keeps it
+  updated (`git pull` + rebuild, daily or on demand from its Settings →
+  Updates), shows the app in its own window, and sets up buddy mirrors by
+  pasting two files. A standalone machine can become a backup later; it is
+  asked whether to **merge** its data into the host's or **replace** it, and
+  a copy is saved first. Ships as a Windows installer and a `.deb` / AppImage.
+- **A node's first sync.** A backup normally starts empty, but one that
+  already holds data (a standalone machine merging in) meets the host's
+  copies of the same stock rows under different uids. Before that node's
+  first-ever pull, `adopt_host_identities()` in `sync.py` gives its
+  same-named categories, daily tasks and settings the host's identity (the
+  host's version wins), drops stock seed rows nobody used, and backfills the
+  daily tasks it brings along so the host's streak isn't reset.
 
 - **Buddy backup.** A friend hosts a mirror of your Streak (and you can host
   theirs): a fully separate stack (`docker-compose.mirror.yml`) on their

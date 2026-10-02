@@ -4,21 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Streak: a self-hosted task calendar with daily-habit streak tracking, plus **Streak Notes**, a second independent OneNote-style app living in `notes/`. Everything runs in Docker behind one nginx + oauth2-proxy (one Google login covers both apps). It's a personal homelab project; most code is AI-generated and changes are logged in `EDITS.md` — append a dated section there after a significant pass.
+Streak: a self-hosted task calendar with daily-habit streak tracking, plus **Streak Notes**, a second independent OneNote-style app living in `notes/`, and **Streak Send**, a third living in `send/`: a chat with no other participant, for moving text and files between devices. Everything runs in Docker behind one nginx + oauth2-proxy (one Google login covers all three apps). It's a personal homelab project; most code is AI-generated and changes are logged in `EDITS.md` — append a dated section there after a significant pass.
 
 Note: the live deployment on this machine runs **from this checkout** — compose project `streak_app` (pinned by `name:` in `docker-compose.yml`), working dir `/home/siddhant/Documents/homelab/streak-github`. So editing the source changes nothing a browser can see until the image is rebuilt: `docker compose up -d --build frontend` (it recreates the backends it depends on too). Confirm with the user before rebuilding — it briefly takes the live app down — and remember that a running tab keeps its old bundle until reloaded; the sync menu's build stamp says which one it has.
 
 The git remote is `github.com/Glorb456/Streak_app.git`. That matters beyond hosting: the companion app clones *that URL* to install a node, so a change only reaches other machines once it is pushed.
 
-There are three long-form READMEs worth reading before a big change in their area: `README.md` (task app + operations + backup ladder), `notes/README.md` (Streak Notes, including the drawing engine), `companion/README.md` (Electron shell, installation, Docker setup per OS).
+There are four long-form READMEs worth reading before a big change in their area: `README.md` (task app + operations + backup ladder), `notes/README.md` (Streak Notes, including the drawing engine), `send/README.md` (Streak Send: storage, retention, limits, API), `companion/README.md` (Electron shell, installation, Docker setup per OS).
 
 ## Commands
 
-There is **no node/npm/python on the host** — use Docker (the `node:20-alpine` image is already cached). Current baselines, all green as of 2026-09-23:
+There is **no node/npm/python on the host** — use Docker (the `node:20-alpine` image is already cached). Current baselines, all green as of 2026-10-01:
 
 ```bash
-# Task frontend unit tests — 88 tests (dates, task ordering, streak tint,
-# notes encoding, sync-menu state machine)
+# Task frontend unit tests — 111 tests (dates, task ordering, streak tint + Streak Viewer,
+# notes encoding, sync-menu state machine, haptics)
 docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine npx vitest run
 # Single test file:
 docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine npx vitest run src/tasks.test.js
@@ -27,20 +27,33 @@ docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine npx vitest run sr
 # rejection, and the whole drawing engine: codec, doc merge, erase, geometry)
 docker run --rm -v "$PWD/notes/frontend":/app -w /app node:20-alpine npx vitest run
 
+# Send frontend unit tests — 23 tests (day separators, burst timestamps, linkify,
+# image sizing, the 200-character text rule)
+docker run --rm -v "$PWD/send/frontend":/app -w /app node:20-alpine npx vitest run
+
 # Build checks (dist/ is gitignored; Docker images build from source)
 docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine npm run build
 docker run --rm -v "$PWD/notes/frontend":/app -w /app node:20-alpine npm run build
-# Both node_modules trees currently carry their dev deps, so no install step is
-# needed. If vite/vitest ever goes missing, wrap the command:
+docker run --rm -v "$PWD/send/frontend":/app -w /app node:20-alpine npm run build
+# All three node_modules trees currently carry their dev deps, so no install step
+# is needed. If vite/vitest ever goes missing, wrap the command:
 #   sh -c "npm install --no-audit && npm run build"
 
-# Task backend tests — 90 tests, throwaway Postgres, nothing needed locally
+# Task backend tests — 98 tests, throwaway Postgres, nothing needed locally
 docker compose -f docker-compose.test.yml up --build \
     --abort-on-container-exit --exit-code-from backend-tests
 
 # Notes backend tests — 78 tests; must run from notes/ (build context ./backend)
 cd notes && docker compose -f docker-compose.test.yml up --build \
     --abort-on-container-exit --exit-code-from backend-tests
+
+# Send backend tests — 39 tests; must run from send/ (same arrangement as notes)
+cd send && docker compose -f docker-compose.test.yml up --build \
+    --abort-on-container-exit --exit-code-from backend-tests
+
+# Companion unit tests — 12 tests (.env per role, update + release checks, host probe).
+# No Docker or Electron needed; stack.js is plain node.
+docker run --rm -v "$PWD/companion":/app -w /app node:20-alpine node --test test/
 
 # Full stack (don't do this on the machine running the live streak_app deployment)
 docker compose up -d --build     # app at :3000
@@ -50,27 +63,29 @@ Both backend suites run against the real thing on purpose — a real Postgres fo
 
 ## Architecture
 
-Two parallel app stacks, one origin:
+Three parallel app stacks, one origin:
 
 ```
 /            frontend/        React (Vite) SPA — the task calendar
 /api/        backend/         FastAPI + PostgreSQL 16 (tasks, daily tasks, settings, sync)
 /notes/      notes/frontend/  React SPA — notebook app
 /api/notes/  notes/backend/   FastAPI over plain files in notes/notebook/ — NO database
+/send/       send/frontend/   React SPA — Streak Send chat
+/api/send/   send/backend/    FastAPI over plain files in the streak_send volume — NO database
 ```
 
-`frontend/nginx.conf` is the single router. nginx matches the longest prefix, so `location /api/notes/` wins over `/api/` without either app knowing about the other, and `location /notes/` proxies with a trailing slash so the notes container serves ordinary root-relative paths (its Vite `base` is `/notes/` to match).
+`frontend/nginx.conf` is the single router. nginx matches the longest prefix, so `location /api/notes/` and `/api/send/` win over `/api/` without any app knowing about the others, and `location /notes/` and `/send/` proxy with a trailing slash so those containers serve ordinary root-relative paths (their Vite `base` is `/notes/` and `/send/` to match). `absolute_redirect off` keeps the bare `/notes` → `/notes/` redirects relative. An absolute one is built from the container's own `http://…:80` and dropped `:3000` and the Funnel's https. **Every compose file that builds `./frontend` must define every upstream nginx.conf names** (`docker-compose.mirror.yml` included), because nginx refuses to start when a `proxy_pass` host doesn't resolve.
 
 **Two access paths, and only one of them is authenticated:**
 
-- `frontend` publishes `3000:80` on every interface. That LAN path bypasses oauth2-proxy entirely and is unauthenticated **on purpose** (docker-compose.yml says so). Anything reachable at `:3000` is reachable by anyone on the wifi.
-- `oauth2-proxy` binds `127.0.0.1:4180` — loopback only, reachable by the host's `tailscaled` and nothing else. Tailscale Funnel → 4180 → frontend is the public path, and that is where the single-Google-account restriction lives (`authenticated-emails.txt`).
+- `frontend` publishes `3000:80` on every interface. That LAN path bypasses oauth2-proxy entirely and is unauthenticated **on purpose** (docker-compose.yml says so). Anything reachable at `:3000` is reachable by anyone on the wifi. The mapping is `${FRONTEND_PUBLISH:-3000}:80`: a standalone companion node writes `FRONTEND_PUBLISH=127.0.0.1:3000`, so only that machine can open it.
+- `oauth2-proxy` binds `127.0.0.1:4180` — loopback only, reachable by the host's `tailscaled` and nothing else. Tailscale Funnel → 4180 → frontend is the public path, and that is where the single-Google-account restriction lives (`authenticated-emails.txt`). Its `.env.oauth` is `required: false` and `deploy.replicas` is `${OAUTH_PROXY_REPLICAS:-1}`: the companion writes 0 for a standalone node and for any node without `.env.oauth`, where the proxy could only crash-loop (and Docker would create `authenticated-emails.txt` as a root-owned directory). Unset, both defaults resolve to exactly the old config — the live host's `docker compose config` differs only by `replicas: 1`.
 
-`--api-route=^/api` makes oauth2-proxy answer an expired session under `/api` with a 401 instead of Google login HTML — which is why `/api/notes/` deliberately sits under `/api`, so both clients' polls get a parseable 401 rather than a login page. Routes oauth2-proxy skips: `/api/sync/peer/` and `/api/notes/sync/` (machine sync — they enforce the pre-shared `X-Sync-Token` themselves and 403 when `SYNC_TOKEN` is unset), plus `manifest.webmanifest`, `/icons/`, `favicon.ico` and `apple-touch-icon.png` (iOS fetches the home-screen icon from contexts that carry no session cookie). Sessions are 30 days with refresh deliberately off — Google expires refresh tokens after 7 days while the OAuth app is in "Testing".
+`--api-route=^/api` makes oauth2-proxy answer an expired session under `/api` with a 401 instead of Google login HTML — which is why `/api/notes/` deliberately sits under `/api`, so both clients' polls get a parseable 401 rather than a login page. Routes oauth2-proxy skips: `/api/sync/peer/` and `/api/notes/sync/` (machine sync — they enforce the pre-shared `X-Sync-Token` themselves and 403 when `SYNC_TOKEN` is unset), plus `manifest.webmanifest`, `/icons/`, `favicon.ico` and `apple-touch-icon.png` (iOS fetches the home-screen icon from contexts that carry no session cookie), and `/sw.js`. That last one is load-bearing: with `--skip-provider-button`, **every unauthenticated non-API request starts a login and sets a CSRF cookie**, and the browser re-fetches the service-worker script after every navigation — so while it sat behind auth, the update check fired ~2 s into each phone login, replaced that login's CSRF cookie, and every callback 403'd "CSRF token mismatch". `--cookie-csrf-per-request` (capped by `--cookie-csrf-per-request-limit=10`) is the second guard: each login attempt gets its own cookie, so no stray request can clobber one in flight. Anything new the browser fetches on its own while logged out belongs in the skip list too. Sessions are 30 days with refresh deliberately off — Google expires refresh tokens after 7 days while the OAuth app is in "Testing".
 
 `docker-compose.mirror.yml` is a complete second stack (project `streak_mirror`, port 3100, oauth2-proxy on 4181) for a buddy hosting *someone else's* data: the owner supplies the OAuth env and email allowlist, so the buddy runs the service but cannot log into it.
 
-`companion/` is a thin Electron shell (Windows installer + Linux .deb/AppImage) that clones this repo, runs `docker compose` for it and shows the app in a window — no app logic lives there; see `companion/README.md`. Its packages are built by `.github/workflows/companion-release.yml` (manual dispatch, or a `companion-v*` tag for a Release), not locally (no node on the host).
+`companion/` is a thin Electron shell (Windows installer + Linux .deb/AppImage) that clones this repo, runs `docker compose` for it and shows the app in a window — no app logic lives there; see `companion/README.md`. `main.js` owns windows, dialogs, tray and IPC; `stack.js` (no Electron, unit-tested with plain node) owns git, compose, the `.env` it writes (`envLines()`), role changes, the `local-backups/` safety copy and the update checks. Roles: standalone (`FRONTEND_PUBLISH=127.0.0.1:3000`, `OAUTH_PROXY_REPLICAS=0`, no `SYNC_*`), backup, host — picked on first run, changed later only through Settings → Change role, which asks merge-or-replace before a node holding data becomes a backup (`config:save` refuses to change an installed node's role). Its packages are built by `.github/workflows/companion-release.yml` (manual dispatch, or a `companion-v*` tag for a Release), not locally (no node on the host). A change under `companion/` reaches machines only through a new installer — `git pull` updates the stack, not the shell — so bump `companion/package.json`'s version, and every new file `main.js` requires must be listed in its `build.files`. **Keep the update path working**: `EDITS.md` → "Companion update path" lists what every edit must preserve (ff-only pulls, defaulted compose variables, the `.env` variable names old companions write, the `streak_pgdata` volume name, …).
 
 ### Backend conventions (task app)
 
@@ -80,7 +95,7 @@ Two parallel app stacks, one origin:
 - Daily tasks are soft-deleted (`active = FALSE`) and carry a `days_mask` weekday schedule (bit 0 = Monday; 0 = "parked"). `daily_tasks_list.sql` filters to `active`, so a soft-deleted task disappears from the API but keeps its completion history. Creating one backfills `daily_task_completions` as done on every scheduled day in the `STREAK_WINDOW_DAYS` (400) before the client's `today` (`daily_completions_backfill.sql`, same transaction as the insert) — the streak walk judges past days against the schedules as they stand *now*, so without it a task added today would read as missed all the way back. The creation day itself is left alone.
 - The streak endpoint takes the client's local date, so the server timezone is irrelevant. It walks back at most 400 days; a day with nothing scheduled carries the streak through rather than breaking it; today only counts once fully done. `daily_streak_counts.sql` excludes completions recorded on a day the task wasn't scheduled (the endpoint compares counts, so an off-schedule tick would otherwise stand in for a task that really was due), and uses `EXTRACT(ISODOW ...)::int - 1` because `>>` is undefined for numeric on PG14+.
 - Seeding is gated on a `seeded` row in `settings`, not `ON CONFLICT` — names stopped being unique once deletes went soft.
-- Settings are a key/value **string** table; all flags are `'1'`/`'0'`. The live keys are `background_color`, `cyberpunk_skin`, `failover_origins` (a JSON array), `hide_completed`, `streak_emoji`. `seeded` is internal and filtered out of `GET /settings` by `INTERNAL_KEYS` in `routers/settings.py`.
+- Settings are a key/value **string** table; all flags are `'1'`/`'0'`. The live keys are `background_color`, `cyberpunk_skin`, `failover_origins` (a JSON array), `hide_completed`, `streak_emoji`, `streak_viewer_hidden` (a JSON array of daily-task **uids** — not ids, since settings sync to nodes where the ids differ — whose tasks the Streak Viewer keeps out of the calendar tint; that is why `GET /daily` returns `uid`). `seeded` is internal and filtered out of `GET /settings` by `INTERNAL_KEYS` in `routers/settings.py`.
 - `GET /api/health` exists for the failover probes and must stay cheap and unauthenticated-friendly.
 - `projects` is scaffolding for a future feature: the table, the FK on `tasks.project_id` and the sync registry entry all exist, but no route creates one.
 
@@ -92,6 +107,7 @@ Details that bite:
 
 - A DB trigger touches `updated_at` on writes but is bypassed during imports via `SET LOCAL streak.sync = 'on'`, so applied rows keep the peer's timestamps. Without that, every merge would re-stamp every row and the two nodes would echo forever. The deletion-recording trigger honours the same flag.
 - Backup/mirror nodes skip the seed SQL (`db.py`) — they must start empty and receive seeded rows from the host under the host's uids, or the first merge duplicates every seeded row.
+- A node that *isn't* empty at its first sync (a standalone companion merging into a host) gets `adopt_host_identities()` once, before its first-ever pull (gate: no `sync_peers` row has a `last_pull`): same-named categories/daily tasks take the host row's uid and are stamped 1970 so the host's version wins the merge that follows, local settings the host also has are stamped 1970 too, untouched seed rows with no namesake are dropped (`SEED_CATEGORIES`/`SEED_DAILY_TASKS`, pinned to `002_seed.sql` by a test), and kept daily tasks are backfilled done before their first local completion — a merged-in task with no history would otherwise read as missed on every past day and zero the host's streak. The notebook sidecar is yielded the same way (`notesync.yield_meta`, mtime 0) at the *start* of that cycle, so a notes container that isn't up yet fails the cycle before anything is pulled. On an empty node all of it is a no-op.
 - Watermarks are handed back 10 s in the past (`SLACK`) and equal-timestamp rows are skipped on apply, so the deliberate overlap costs nothing. Nodes are assumed to run NTP; timestamps are compared across machines.
 - `SYNCED_TABLES` covers `categories`, `projects`, `daily_tasks`, `tasks` in dependency order (parents first, so FK uids resolve as the import walks). Completions, settings and deletions are handled by their own hand-written blocks in `export_changes`/`import_changes` — a new *table* needs work in all of those places, not just the registry. `sync_conflicts` and `sync_peers` are per-node bookkeeping and are never synced.
 - **Encrypted buddy snapshots** are a separate, host-only path for a buddy the owner doesn't want holding plaintext: `blob_job()` gzips a full export plus every notes file, seals it with AES-256-GCM under `BUDDY_BLOB_KEY` (SHA-256 of the passphrase), and POSTs it to the buddy's `/api/sync/peer/blob` every `BLOB_INTERVAL` (default 6 h). The receiving node stores ciphertext in the `streak_blobs` volume and prunes to the newest `BLOB_KEEP` (14). Recovery is `scripts/restore_blob.py` against a fresh stack — it replays through `/api/sync/peer/import`, so uids and timestamps survive.
@@ -104,10 +120,11 @@ Details that bite:
 - `tasks.js` re-derives order client-side (`orderTasks`: due_date, position, id) because optimistic mutations break arrival order. `applyVisibleOrder` deals hidden ("hide done") rows back into their slots on reorder — the endpoint renumbers a whole day, so sending only the visible ids would strand the hidden ones on stale positions.
 - `notes.js`: task notes/checklists are plain text with markdown-style `- [ ]` / `- [x]` lines — the same encoding used by sticky notes and Streak Notes pages, so the same note renders everywhere. `NotesEditor.jsx` is shared by the task modal and the sticky pad (`toolbar={false}` + `toggleRef` let the sticky pad supply its own ✓ button).
 - `useDragOrder.js`: drag-reorder built on pointer events (HTML5 DnD never fires on iOS Safari). It measures once at pointerdown and writes transforms directly to nodes so React never re-renders mid-drag. Desktop calendar drags the card itself; mobile list drags a ☰ handle (`touch-action: none` is load-bearing). A 5 px threshold and a 300 ms post-drag click grace keep tap-to-edit and double-click-to-edit alive.
-- `failover.js` + `public/sw.js`: clients cache the failover origin chain in localStorage and walk it **strictly in order**, stopping at the first reachable origin, so a live host means no backup is ever probed. Cross-origin probes use `mode: 'no-cors'` (a funnel's cookie-less 401 carries no CORS headers, and an opaque response still proves the machine answered). The service worker is network-first, caches only the app shell, and never touches `/api`, `/oauth2` or `/notes`; it drops a timestamped `/__served-from-cache` marker that `shellcache.js` reads once at boot and consumes.
+- `failover.js` + `public/sw.js`: clients cache the failover origin chain in localStorage and walk it **strictly in order**, stopping at the first reachable origin, so a live host means no backup is ever probed. Cross-origin probes use `mode: 'no-cors'` (a funnel's cookie-less 401 carries no CORS headers, and an opaque response still proves the machine answered). The service worker is network-first, caches only the app shell, and never touches `/api`, `/oauth2`, `/notes` or `/send` (its scope is `/`, so a new app under its own prefix must be added to that list), and the script itself is served outside oauth2-proxy's auth (see above for why); it drops a timestamped `/__served-from-cache` marker that `shellcache.js` reads once at boot and consumes.
 - `syncstate.js` is the pure state machine behind the sync menu (`offline` → `cached` → `stale`/`down` → `connecting` → `ok`), kept separate precisely so it can be unit-tested. `vite.config.js` stamps `__BUILD_ID__` into the bundle, and `SyncMenu.jsx` compares the entry-asset path in the freshly-fetched `/` against the one this tab is running — that comparison is how a stale tab or a never-rebuilt container becomes visible from the inside.
 - Sticky notes (`StickyNotes.jsx`) are opened from one `.sticky-launch` bar rendered in ordinary flow after `DayTaskList` — a phone gets it as a bar under today's tasks, and a `min-width: 641px` rule pins that same element to the bottom-right corner, so there is no second copy to keep in step. They store their content in Streak Notes' app-owned "Sticky Notes" section via `notesApi` — same origin, same cookie, no second store. A note's title is its first line, sanitised the same way the store sanitises filenames so the name and the first line can't disagree; a rename the store rejects as a duplicate is remembered so it isn't retried on every keystroke.
-- Styling is one `styles.css` (~1570 lines), no framework. Notable scoped blocks: mobile ≤640px (calendar collapses to dots + `DayTaskList`), wide task modal ≥820px, the `(pointer: coarse)` 16px focus-zoom guard (every text input must compute ≥16px on touch devices, or iOS zooms the viewport on focus), and the cyberpunk skin from ~line 1387 — every skin override lives under `.app.cyberpunk`, toggled by the `cyberpunk_skin` setting (App.jsx skips the inline background style when it's on so the CSS grid overlay survives).
+- **Haptics** (`haptics.js`, `components/Haptic.jsx`): iOS has no `navigator.vibrate`. The one web haptic is the tick of an `<input type="checkbox" switch>`, and since iOS 26.5 only a **real tap landing on a `<label>`** for that switch plays it; script can't. So every tappable element carries a `<Haptic kind=… />` child: an invisible label stretched over it, last child in a button, first child in a container whose buttons are positioned above it. A new button should get one too. Consequences: the host's `e.target` is now the label (the day cell's double-click check accounts for that), the switch must stay `visibility: hidden` and unstyled (hence `.panel-row > input`), iOS has one tick at one strength (the kinds only differ on Android), and drags (`useDragOrder` → `throttledHaptic(3)`, capped at 3 ticks a second) are silent on iOS 26.5+.
+- Styling is one `styles.css` (~1720 lines), no framework. Notable scoped blocks: mobile ≤640px (calendar collapses to dots + `DayTaskList`), wide task modal ≥820px, the `(pointer: coarse)` 16px focus-zoom guard (every text input must compute ≥16px on touch devices, or iOS zooms the viewport on focus), and the cyberpunk skin from ~line 1517 — every skin override lives under `.app.cyberpunk`, toggled by the `cyberpunk_skin` setting (App.jsx skips the inline background style when it's on so the CSS grid overlay survives).
 - localStorage keys: `streak.onboarded.v1` (first-run tour), `streak_failover_origins`. Streak Notes adds `streak-notes.tools.v1` (pencil slots, deliberately per-device).
 
 ### Notes app (`notes/`)
@@ -122,3 +139,15 @@ The filesystem is the source of truth: one directory per section, one file per p
 - The drawing format (`notes/frontend/src/draw/`) is a JSON envelope with the sample stream packed — quantise to 1/16 px, delta, zigzag, LEB128, base64 — roughly 3 bytes per sample against ~30 naive. `codec.js` owns the wire format (bump `ENCODING` if it changes), `doc.js` the element ops and the cross-device merge (element tombstones, 30-day TTL, creation-time ordering with an id tiebreak so two devices draw the same order), `geometry.js` the pure stroke math, `erase.js` both erasers, `render.js` the two-canvas split (committed base layer vs. the live stroke) that is the whole latency story, `palm.js` the one predicate both palm guards share.
 - Palm rejection is in two places and both matter. The stage refuses touches in its own `pointerdown`; everything else on the page — toolbar, title, top bar — is covered by native **capture-phase listeners on `document`** installed by `DrawingPage`, because React's own listeners sit at the app root and that is the only place that runs first. The event matters too: `preventDefault()` on `pointerdown` does not stop the click, focus or simulated `:hover` iOS synthesises from a touch, so the gate cancels `touchstart` (and the matching `touchend`). Stylus touches are skipped — the Pencil raises touch events as well, and the gate would otherwise refuse every toolbar tap made with the pen.
 - `selection.js` is the pure rule for which section and page are selected; `App.jsx` runs it on every tree change, so it is also the repair after a delete or rename. It never defaults to the sticky section. Because it judges against the tree *in state*, every mutation fetches the new tree and commits it in the **same synchronous block** as the selection it moves — split across two ticks, the rule sees an id that does not exist yet and undoes the move (a new page that would not open, a rename that bounced).
+
+### Send app (`send/`)
+
+A chat with only one participant: every item is "sent" and sits on the right. All storage logic is in `send/backend/app/store.py`, and the router only translates `StoreError` into HTTP. Items live in the `streak_send` **named volume** (not a bind mount), as `items/<id>/meta.json` plus an optional `blob`.
+
+- **Host-only by design.** Send is not in `SYNCED_TABLES`, `notesync`, or the buddy blob. "Clear history deletes it from the host" depends on there being no other copy, so don't wire it into sync. The same goes for nginx: `/api/send/` has `proxy_request_buffering off` and `proxy_max_temp_file_size 0`, so nginx never writes a body to its own temp files.
+- Ids are `<13-digit epoch ms><8 hex>`, and `ID_RE` is the only traversal check. Directory order is chat order, and the retention sweep reads an item's age from its id. Items are staged in `.tmp/` and renamed into `items/`, so a list never sees half of one.
+- Text over `TEXT_LIMIT` (200 code points, after trimming surrounding newlines) is stored as a `.txt` **file** item. The client mirrors the rule in `chat.js` (`isLongText`) only to pick the pending bubble and show the hint. The server decides.
+- Uploads are a **raw body** (`POST /files?name=`), streamed straight into the staging directory by `store.Upload`, not multipart. The XHR in `api.js` reports progress. The client sends `w`/`h` for images so the bubble can be sized before the picture loads.
+- Inline images are decided by **magic bytes** (PNG/JPEG/GIF/WebP/AVIF; never SVG or HEIC). Everything else is served as an attachment with `nosniff` + `CSP: sandbox`, even when the request asks for `inline`.
+- Retention defaults to 7 days (1–365) and is stored in `settings.json`, which is the only file Clear history keeps. Expired items are swept on every list and every 10 min by the lifespan task. Shortening the clear time deletes past-limit items immediately, and the client confirms the count first.
+- `src/chat.js` is the pure, tested part of the frontend (rows, day labels, linkify, `fitImage`). The poll is 5 s and skips hidden tabs. Uploads are serialised through one promise queue so picked files land in the order picked. Like Notes, it has no `<Haptic>` labels yet.

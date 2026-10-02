@@ -177,6 +177,24 @@ def test_list_includes_days_mask(client):
     assert all("days_mask" in d for d in client.get("/api/daily").json())
 
 
+# The Streak Viewer setting names daily tasks by uid, because settings sync to
+# other nodes and serial ids don't mean the same row there.
+def test_list_includes_a_distinct_uid_per_task(client):
+    uids = [d["uid"] for d in client.get("/api/daily").json()]
+    assert len(uids) >= 2
+    assert all(isinstance(u, str) and len(u) == 36 for u in uids)
+    assert len(set(uids)) == len(uids)
+
+
+def test_uid_is_stable_across_create_update_and_list(client):
+    created = client.post("/api/daily", json={"name": "Meditate"}).json()
+    updated = client.put(
+        f"/api/daily/{created['id']}", json={"name": "Breathe", "color": "#000000"}
+    ).json()
+    listed = next(d for d in client.get("/api/daily").json() if d["id"] == created["id"])
+    assert created["uid"] == updated["uid"] == listed["uid"]
+
+
 # ---------- backfill on create ----------
 # A new daily task is checked off on every scheduled day before the day it was
 # created. The streak walk judges past days against the schedules as they

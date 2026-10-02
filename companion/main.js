@@ -12,6 +12,12 @@
 // tested for Ubuntu / Debian / Linux Mint). Everything below is shared; the
 // few platform-specific bits are marked and live in the "platform" section.
 //
+// A node runs as one of three roles, picked on first launch: standalone (the
+// whole chain is this one computer — app on 127.0.0.1 only, no sync, no
+// Google proxy), backup (syncs with a host) or host. Settings → Change role
+// moves between them later; turning a node that holds data into a backup asks
+// whether to merge that data into the host's or replace it.
+//
 // Logging in happens inside the window exactly like in a browser: the first
 // visit to the Funnel URL bounces through Google, and Electron keeps the
 // oauth2-proxy cookie in its own session. The local stack at localhost:3000
@@ -19,10 +25,11 @@
 const {
   app, BrowserWindow, Tray, Menu, dialog, ipcMain, shell, nativeImage,
 } = require('electron')
-const { execFile } = require('child_process')
+const crypto = require('crypto')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const stack = require('./stack')
 
 // Default only — Settings can point a node at a fork or a different branch.
 const REPO_URL = 'https://github.com/Glorb456/Streak_app.git'
@@ -91,117 +98,13 @@ function setAutostart(enabled) {
   return true
 }
 
-// ------------------------------------------------------------- processes
-
-function run(cmd, args, opts = {}) {
-  return new Promise((resolve) => {
-    execFile(cmd, args, { windowsHide: true, ...opts }, (err, stdout, stderr) =>
-      resolve({ ok: !err, code: err ? err.code : 0, stdout: stdout || '', stderr: stderr || '' }))
-  })
-}
-
-const dockerCompose = (cfg, args, extra = {}) =>
-  run('docker', ['compose', ...args], { cwd: cfg.repoDir, ...extra })
-
-// Beyond "is the binary there": on Linux the usual first-run failures are a
-// stopped daemon, a user who isn't in the `docker` group, or a distro
-// `docker.io` package without the compose v2 plugin. Each gets its own
-// message so Settings can say exactly what to fix.
-async function haveTools() {
-  const git = await run('git', ['--version'])
-  const docker = await run('docker', ['--version'])
-  const out = { git: git.ok, docker: docker.ok, dockerReady: false, dockerProblem: '' }
-  if (!docker.ok) {
-    out.dockerProblem = IS_WINDOWS
-      ? 'not installed — install Docker Desktop'
-      : 'not installed — see the Linux setup steps in the README'
-    return out
-  }
-  const info = await run('docker', ['info', '--format', '{{.ServerVersion}}'])
-  if (!info.ok) {
-    const err = info.stderr
-    if (/permission denied/i.test(err)) {
-      out.dockerProblem = 'permission denied — run `sudo usermod -aG docker $USER`, then log out and back in'
-    } else if (/cannot connect|is the docker daemon running|pipe/i.test(err)) {
-      out.dockerProblem = IS_WINDOWS
-        ? 'Docker Desktop is not running — start it'
-        : 'daemon not running — run `sudo systemctl enable --now docker`'
-    } else {
-      out.dockerProblem = `not reachable: ${err.trim().split('\n')[0]}`
-    }
-    return out
-  }
-  const compose = await run('docker', ['compose', 'version'])
-  if (!compose.ok) {
-    out.dockerProblem = IS_WINDOWS
-      ? 'docker compose is missing — reinstall Docker Desktop'
-      : 'the compose plugin is missing — install docker-compose-plugin (Docker repo) or docker-compose-v2 (Ubuntu 24.04+)'
-    return out
-  }
-  out.dockerReady = true
-  return out
-}
-
-// --------------------------------------------------------------- actions
-
-async function installOrUpdate(cfg, log) {
-  if (!cfg.repoDir) return { ok: false, message: 'Set an install folder first.' }
-  const exists = fs.existsSync(path.join(cfg.repoDir, 'docker-compose.yml'))
-  if (!exists) {
-    log(`Cloning ${cfg.repoUrl} into ${cfg.repoDir}…`)
-    fs.mkdirSync(cfg.repoDir, { recursive: true })
-    const r = await run('git', ['clone', cfg.repoUrl, cfg.repoDir])
-    if (!r.ok) return { ok: false, message: `git clone failed:\n${r.stderr}` }
-  } else {
-    log('Pulling latest from GitHub…')
-    const r = await run('git', ['pull', '--ff-only'], { cwd: cfg.repoDir })
-    if (!r.ok) return { ok: false, message: `git pull failed:\n${r.stderr}` }
-    if (/Already up to date/i.test(r.stdout) && cfg.installed) {
-      log('Already up to date.')
-    }
-  }
-  writeEnv(cfg)
-  log('Building + starting the stack (first time can take a few minutes)…')
-  const up = await dockerCompose(cfg, ['up', '-d', '--build'])
-  if (!up.ok) return { ok: false, message: `docker compose up failed:\n${up.stderr}` }
-  cfg.installed = true
-  saveConfig(cfg)
-  log('Stack is up.')
-  return { ok: true, message: 'Stack is up.' }
-}
-
-// The stack reads its role from .env — same file a hand-managed node uses,
-// so nothing about a companion-managed machine is special.
-function writeEnv(cfg) {
-  const lines = [
-    '# Written by Streak Companion (Settings edits will overwrite this file).',
-    cfg.role ? `SYNC_ROLE=${cfg.role}` : '',
-    cfg.token ? `SYNC_TOKEN=${cfg.token}` : '',
-    cfg.role === 'backup' && cfg.upstream ? `SYNC_UPSTREAM=${cfg.upstream}` : '',
-    cfg.interval ? `SYNC_INTERVAL=${cfg.interval}` : '',
-    cfg.redirectUrl ? `OAUTH_REDIRECT_URL=${cfg.redirectUrl}` : '',
-  ].filter(Boolean)
-  fs.writeFileSync(path.join(cfg.repoDir, '.env'), lines.join('\n') + '\n')
-}
-
-async function writeMirrorFiles(cfg, envText, emailsText) {
-  fs.writeFileSync(path.join(cfg.repoDir, '.env.mirror'), envText)
-  fs.writeFileSync(path.join(cfg.repoDir, 'mirror-emails.txt'), emailsText)
-}
-
-async function stackStatus(cfg) {
-  if (!cfg.repoDir || !fs.existsSync(cfg.repoDir)) return 'not installed'
-  const r = await dockerCompose(cfg, ['ps', '--format', 'json'])
-  if (!r.ok) return 'docker unavailable'
-  const lines = r.stdout.trim().split('\n').filter(Boolean)
-  const running = lines.filter((l) => { try { return JSON.parse(l).State === 'running' } catch { return false } })
-  if (running.length === 0) return 'stopped'
-  return `running (${running.length} containers)`
-}
+// The stack itself — git, docker compose, .env, role changes, update checks —
+// lives in stack.js (no Electron there, so it can be tested with plain node).
+const { dockerCompose } = stack
 
 async function checkForUpdates() {
   const c = loadConfig()
-  const r = await installOrUpdate(c, () => { })
+  const r = await stack.installOrUpdate(c, () => { }, saveConfig)
   dialog.showMessageBox({ message: r.message })
   refreshTray()
 }
@@ -254,16 +157,18 @@ function openSetup() {
 // ships it enabled, stock Debian GNOME doesn't), so the window's menu bar
 // (Alt shows it) is the guaranteed way to reach Settings.
 function controlItems() {
+  // A standalone node has nothing to sync with, so no "Sync now".
+  const standalone = loadConfig().role === 'standalone'
   return [
     { label: 'Open Streak', click: openApp },
     { label: 'Settings…', click: openSetup },
     { type: 'separator' },
-    {
+    ...(standalone ? [] : [{
       label: 'Sync now',
       click: async () => {
-        try { await fetch(`${LOCAL_URL}/api/sync/now`, { method: 'POST' }) } catch { }
+        try { await fetch(`${stack.LOCAL_API}/api/sync/now`, { method: 'POST' }) } catch { }
       },
-    },
+    }]),
     { label: 'Check for updates (git pull + rebuild)', click: checkForUpdates },
     { type: 'separator' },
     {
@@ -292,10 +197,11 @@ function installAppMenu() {
 async function refreshTray() {
   if (!tray) return
   const cfg = loadConfig()
-  const status = await stackStatus(cfg)
-  tray.setToolTip(`Streak Companion — ${status}`)
+  const status = await stack.stackStatus(cfg)
+  const role = cfg.installed && cfg.role ? ` (${cfg.role})` : ''
+  tray.setToolTip(`Streak Companion${role} — ${status}`)
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: `Stack: ${status}`, enabled: false },
+    { label: `Stack${role}: ${status}`, enabled: false },
     { type: 'separator' },
     ...controlItems(),
   ]))
@@ -309,27 +215,148 @@ ipcMain.handle('config:get', () => ({
   defaultRepoDir: defaultRepoDir(),
   platform: process.platform,
   autostart: getAutostart(),
+  version: app.getVersion(),
+  roles: stack.ROLES,
 }))
-ipcMain.handle('config:save', (_e, cfg) => { saveConfig({ ...loadConfig(), ...cfg }); return true })
+ipcMain.handle('config:save', (_e, cfg) => {
+  // The role of an installed node only changes through role:change below,
+  // which asks what to do with the data first.
+  const current = loadConfig()
+  const next = { ...current, ...cfg }
+  if (current.installed) next.role = current.role
+  saveConfig(next)
+  return true
+})
 ipcMain.handle('autostart:set', (_e, enabled) => {
   try { return { ok: true, enabled: setAutostart(!!enabled) } } catch (err) { return { ok: false, message: String(err) } }
 })
-ipcMain.handle('tools:check', () => haveTools())
-ipcMain.handle('stack:status', () => stackStatus(loadConfig()))
+ipcMain.handle('tools:check', () => stack.haveTools())
+ipcMain.handle('stack:status', () => stack.stackStatus(loadConfig()))
 ipcMain.handle('stack:install', async (e) => {
   const cfg = loadConfig()
   const log = (m) => e.sender.send('log', m)
-  const r = await installOrUpdate(cfg, log)
+  const r = await stack.installOrUpdate(cfg, log, saveConfig)
   refreshTray()
   return r
 })
 ipcMain.handle('stack:start', async () => { const r = await dockerCompose(loadConfig(), ['up', '-d']); refreshTray(); return r })
 ipcMain.handle('stack:stop', async () => { const r = await dockerCompose(loadConfig(), ['down']); refreshTray(); return r })
+ipcMain.handle('token:generate', () => crypto.randomBytes(32).toString('hex'))
+ipcMain.handle('host:test', async (_e, { upstream, token }) => {
+  const url = stack.normalizeUrl(upstream)
+  if (!/^https?:\/\//i.test(url)) return { ok: false, message: 'The host URL must start with http:// or https://' }
+  if (!String(token || '').trim()) return { ok: false, message: "Enter the host's sync token." }
+  return stack.testHost(url, String(token).trim())
+})
+
+const ROLE_CHANGE_TEXT = {
+  host: {
+    message: 'Make this computer a host?',
+    detail: 'Other machines will be able to open Streak here on port 3000 — across your network and your tailnet — '
+      + 'with no login on that path (only a Funnel URL asks for Google). Backups connect to it with the sync token. '
+      + 'The data on this computer stays as it is.',
+    button: 'Make it a host',
+  },
+  standalone: {
+    message: 'Make this computer standalone?',
+    detail: 'It stops syncing, and only this computer can open Streak (127.0.0.1:3000); the Google login proxy is turned off. '
+      + 'The data here stays as it is now. Machines that synced with this one will no longer reach it.',
+    button: 'Make it standalone',
+  },
+}
+
+ipcMain.handle('role:change', async (e, req) => {
+  const cfg = loadConfig()
+  const log = (m) => e.sender.send('log', m)
+  const parent = BrowserWindow.fromWebContents(e.sender)
+  const from = cfg.role || 'backup'
+  const to = req?.role
+  if (!cfg.installed) return { ok: false, message: 'Install the stack first.' }
+  if (!stack.ROLES[to]) return { ok: false, message: 'Pick a role.' }
+  if (to === from) return { ok: false, message: `This computer already runs as ${to}.` }
+  let result
+
+  if (to === 'backup') {
+    const upstream = stack.normalizeUrl(req.upstream)
+    const token = String(req.token || '').trim()
+    if (!/^https?:\/\//i.test(upstream)) return { ok: false, message: 'The host URL must start with http:// or https://' }
+    if (!token) return { ok: false, message: "Enter the host's sync token." }
+    log(`Checking ${upstream}…`)
+    const test = await stack.testHost(upstream, token)
+    if (!test.ok) return test
+    log('The host answered and accepted the token.')
+
+    const backups = path.join(cfg.repoDir, 'local-backups')
+    const choice = await dialog.showMessageBox(parent, {
+      type: 'question',
+      message: `Connect this computer to ${upstream}?`,
+      detail: 'This computer already has its own Streak data. What should happen to it?\n\n'
+        + 'Merge — keep it and combine it with the host\'s. Tasks and notes from this computer are added to the host '
+        + '(and so reach every device that uses it). Where both have a category, daily task or setting of the same name, '
+        + 'the host\'s version is kept; example rows nobody used are dropped. A notes page that exists on both sides is kept twice.\n\n'
+        + 'Replace — erase this computer\'s tasks and notes and download the host\'s instead.\n\n'
+        + `Either way, a copy of this computer's current data is saved to ${backups} first.`,
+      buttons: ['Merge', 'Replace', 'Cancel'],
+      defaultId: 0,
+      cancelId: 2,
+    })
+    if (choice.response === 2) return { ok: false, message: 'Cancelled — nothing was changed.' }
+    const mode = choice.response === 1 ? 'replace' : 'merge'
+    if (mode === 'replace') {
+      const sure = await dialog.showMessageBox(parent, {
+        type: 'warning',
+        message: 'Erase this computer\'s Streak data?',
+        detail: 'Its tasks, daily tasks, settings and notes are deleted and replaced with the host\'s. '
+          + `The copy saved under ${backups} is the only way back.`,
+        buttons: ['Erase and connect', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+      })
+      if (sure.response !== 0) return { ok: false, message: 'Cancelled — nothing was changed.' }
+    }
+    result = await stack.connectToHost(cfg, { upstream, token, mode }, log, saveConfig)
+  } else {
+    const changes = { role: to }
+    if (to === 'host') {
+      changes.token = String(req.token || '').trim()
+      if (!changes.token) return { ok: false, message: 'A host needs a sync token — press Generate, then give the same token to your backups.' }
+    }
+    const text = ROLE_CHANGE_TEXT[to]
+    const sure = await dialog.showMessageBox(parent, {
+      type: 'question', message: text.message, detail: text.detail,
+      buttons: [text.button, 'Cancel'], defaultId: 0, cancelId: 1,
+    })
+    if (sure.response !== 0) return { ok: false, message: 'Cancelled — nothing was changed.' }
+    result = await stack.setRole(cfg, changes, log, saveConfig)
+  }
+  refreshTray()
+  installAppMenu()
+  return result
+})
+
+ipcMain.handle('update:check', async () => {
+  const cfg = loadConfig()
+  const [code, companion] = await Promise.all([
+    stack.checkForUpdate(cfg),
+    stack.checkCompanionRelease(cfg.repoUrl || REPO_URL, app.getVersion()),
+  ])
+  return { ...code, companion }
+})
+ipcMain.handle('update:apply', async (e) => {
+  const log = (m) => e.sender.send('log', m)
+  const r = await stack.installOrUpdate(loadConfig(), log, saveConfig)
+  refreshTray()
+  return r
+})
+// Only release pages: the renderer never gets a general "open any URL".
+ipcMain.handle('open:release', (_e, url) => {
+  if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\//.test(String(url))) shell.openExternal(url)
+})
 ipcMain.handle('mirror:install', async (e, { envText, emailsText }) => {
   const cfg = loadConfig()
   const log = (m) => e.sender.send('log', m)
   if (!cfg.installed) return { ok: false, message: 'Install the main stack first.' }
-  await writeMirrorFiles(cfg, envText, emailsText)
+  stack.writeMirrorFiles(cfg, envText, emailsText)
   log('Building + starting the buddy mirror stack…')
   const r = await dockerCompose(cfg, [
     '-f', 'docker-compose.mirror.yml', '--env-file', '.env.mirror', 'up', '-d', '--build',
@@ -380,10 +407,10 @@ if (!app.requestSingleInstanceLock()) {
     setInterval(async () => {
       const c = loadConfig()
       if (!c.installed || c.autoUpdate === false) return
-      await run('git', ['fetch'], { cwd: c.repoDir })
-      const behind = await run('git', ['rev-list', '--count', 'HEAD..@{u}'], { cwd: c.repoDir })
+      await stack.run('git', ['fetch'], { cwd: c.repoDir })
+      const behind = await stack.run('git', ['rev-list', '--count', 'HEAD..@{u}'], { cwd: c.repoDir })
       if (behind.ok && parseInt(behind.stdout.trim(), 10) > 0) {
-        await installOrUpdate(c, () => { })
+        await stack.installOrUpdate(c, () => { }, saveConfig)
         refreshTray()
       }
     }, 24 * 3600 * 1000)

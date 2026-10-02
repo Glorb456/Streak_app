@@ -1,11 +1,17 @@
 # Streak Companion (Windows & Linux)
 
-A native desktop app that is both a **client** and a **backup** for Streak.
-Day to day it looks exactly like the web app in its own window. Underneath, it
-runs a full copy of the Streak stack on this machine and keeps it in sync with
-your host, so if your home wifi or power dies, this machine — and every phone
-or browser pointed at the failover chain — keeps working, and everything
-merges back when the host returns.
+A native desktop app that runs a full copy of the Streak stack on this
+machine and shows it in its own window — day to day it looks exactly like the
+web app. On first launch you pick how this computer runs:
+
+- **Standalone** — this computer is the whole chain. No host, no other
+  machines, no Google login, no Tailscale; only this computer can open it.
+  You can connect it to a host later (see *Changing role later*).
+- **Backup** — a client *and* a backup: it keeps in sync with your host, so
+  if your home wifi or power dies, this machine — and every phone or browser
+  pointed at the failover chain — keeps working, and everything merges back
+  when the host returns.
+- **Host** — the main machine your backups sync with.
 
 It ships for **Windows 10/11** (installer + portable `.exe`) and **Linux**
 (`.deb` for Ubuntu / Debian / Linux Mint, plus an AppImage for anything else).
@@ -13,11 +19,11 @@ The two builds are the same code; only the Docker install differs.
 
 ## What you need
 
-Both platforms need three things: **Docker** (the stack runs in it), **Git**
-(installs and updates come straight from GitHub) and
+Both platforms need **Docker** (the stack runs in it) and **Git** (installs
+and updates come straight from GitHub). A backup or host also needs
 **[Tailscale](https://tailscale.com/download)** logged into the same tailnet
 as your host (needed for syncing from outside your LAN, and for serving web
-clients via Funnel).
+clients via Funnel); a standalone machine doesn't.
 
 ### Windows
 
@@ -109,7 +115,7 @@ finishes, download the `streak-companion-windows` or
 Release instead, push a tag:
 
 ```bash
-git tag companion-v1.1.0 && git push origin companion-v1.1.0
+git tag companion-v1.2.0 && git push origin companion-v1.2.0
 ```
 
 **Run it from source** — with [Node.js 20+](https://nodejs.org/) on the
@@ -138,30 +144,93 @@ source; it will just `git pull` in place.)
 
 ## Set it up
 
-1. Launch the companion. The Settings window opens on first launch:
-   - **Role**: `Backup` (the usual choice — your main machine is the host).
+1. Launch the companion. The Settings window opens on first launch and asks
+   **How should this computer run Streak?** — Standalone, Backup or Host (see
+   the top of this page). Then:
    - **Repository URL**: pre-filled with this repo; change it only for a fork.
    - **Install folder**: pre-filled with `C:\Streak` on Windows and
      `~/Streak` on Linux.
-   - **Sync token**: the same `SYNC_TOKEN` your host uses (see the main
-     README's *Backups & buddy backup* section — one `openssl rand -hex 32`
-     secret shared by all of your machines).
-   - **Host URL**: the host's Tailscale IP + port, e.g. `http://100.x.y.z:3000`
-     (best — works even when the host's Funnel is down), or its Funnel URL.
+   - Backup and Host only — **Sync token**: the same `SYNC_TOKEN` your host
+     uses (see the main README's *Backups & buddy backup* section — one
+     `openssl rand -hex 32` secret shared by all of your machines). A host
+     can press **Generate** for a fresh one.
+   - Backup only — **Host URL**: the host's Tailscale IP + port, e.g.
+     `http://100.x.y.z:3000` (best — works even when the host's Funnel is
+     down), or its Funnel URL.
    - Linux only: **Start the companion when I log in** adds an entry under
      `~/.config/autostart` that launches it into the tray with `--hidden`.
    The status line at the top tells you if Docker isn't usable yet and what
    to do about it (not installed, daemon stopped, not in the `docker` group,
    compose plugin missing).
-2. Click **Install / Update & Start**. First build takes a few minutes.
-3. Click **Open Streak** — you're looking at the local copy, which is already
-   pulling everything (tasks *and* notes) from the host and syncing every
-   ~30 seconds.
+2. Click **Install & Start**. First build takes a few minutes.
+3. Click **Open Streak** — you're looking at the local copy. A backup is
+   already pulling everything (tasks *and* notes) from the host and syncing
+   every ~30 seconds.
 
 Google login: the local window needs no login (same as the LAN path at home).
-If you expose this machine with `tailscale funnel 3000`, visitors go through
-the same Google sign-in as the host — set this machine's callback URL in
-Settings and add it to your Google OAuth client's authorized redirect URIs.
+If you expose a backup or host with `tailscale funnel 3000`, visitors go
+through the same Google sign-in as the host — put the Google client's
+settings in `.env.oauth` and the allowed address in `authenticated-emails.txt`
+in the install folder (exactly as on the host), set this machine's callback
+URL in Settings, add it to your Google OAuth client's authorized redirect
+URIs, and press **Install / Update & Start**. Until `.env.oauth` exists the
+companion doesn't start the login proxy at all.
+
+## Standalone: just this computer
+
+A standalone install is a complete Streak — tasks, daily streaks, Streak
+Notes — with nothing else in the chain:
+
+- **Only this computer can open it.** The app listens on `127.0.0.1:3000`
+  instead of every network interface, so nobody else on the wifi can reach it
+  (a backup or host is reachable on port 3000 from your network, with no
+  login on that path).
+- **No Google login, no Funnel, no sync token.** The oauth2-proxy container
+  isn't started at all, and the sync endpoints stay switched off.
+- **No backup either** — the data lives only on this computer: the task
+  database in Docker's `streak_app_streak_pgdata` volume, notes as plain files
+  in `<install folder>/notes/notebook`. Connecting it to a host later (below)
+  is the built-in way to get a second copy.
+
+What gets written: the install folder's `.env` holds
+`FRONTEND_PUBLISH=127.0.0.1:3000` and `OAUTH_PROXY_REPLICAS=0` and no
+`SYNC_*` lines; `docker compose` commands run by hand in that folder see the
+same thing.
+
+## Changing role later
+
+**Settings → Change role** (shown once installed) moves a machine between
+Standalone, Backup and Host:
+
+- **To a backup** (from Standalone or Host): enter the host's URL and sync
+  token. **Test connection** checks the host answers and accepts the token
+  before anything changes. Then the companion **asks what to do with the data
+  already on this computer**:
+  - **Merge** keeps it and combines it with the host's. Tasks and notes from
+    this computer are added to the host (and so reach every device using
+    it). Where both have a category, daily task or setting with the same
+    name, the host's version is kept; the stock example categories and daily
+    tasks a fresh install comes with are dropped if you never used them, so
+    nothing the host deleted comes back. A daily task this computer brings
+    along counts as done on the days before you first ticked it here, so the
+    host's streak doesn't reset. A notes page on both sides is kept twice
+    (one copy named "… (conflict …)"); the host's section order and colours
+    win.
+  - **Replace** erases this computer's tasks, daily tasks, settings and notes
+    (after a second confirmation) and downloads the host's.
+
+  Either way a copy of this computer's data is saved first, to
+  `<install folder>/local-backups/<date-time>/` — a database dump plus the
+  notes files, with a `README.txt` that says how to put them back.
+- **To a host** (from Standalone or Backup): needs a sync token (press
+  **Generate**); port 3000 opens to your network so backups can reach it.
+  Data stays as it is.
+- **To standalone** (from Backup or Host): it stops syncing and goes back to
+  `127.0.0.1` only. Data stays as it is.
+
+Switching between two addresses of the *same* host (Tailscale IP ↔ Funnel
+URL) isn't a role change: edit **Host URL** and press **Install / Update &
+Start**.
 
 ## Being the backup when the host dies
 
@@ -182,8 +251,21 @@ Nothing to do — that's the point:
 The app is developed fast; updating a node is `git pull` + rebuild, and the
 companion does that for you:
 
-- automatically once a day, and
-- on demand: tray icon → **Check for updates (git pull + rebuild)**.
+- automatically once a day (**Settings → Updates → Update automatically once
+  a day**; on by default),
+- on demand in **Settings → Updates**: **Check GitHub for updates** fetches
+  from GitHub and lists the commits that would come in (or says it's up to
+  date); **Update now** pulls them and rebuilds. The same section shows which
+  commit this machine runs and whether a newer **companion app** release
+  exists, with a link to download it, and
+- from the tray: **Check for updates (git pull + rebuild)**.
+
+Updating never touches your tasks or notes. What it needs to keep working is
+written down in `EDITS.md` → *Companion update path*.
+
+The companion app itself (this window, the tray, Settings) is **not** part of
+`git pull` — it changes only when you install a newer release. The Updates
+section says when there is one.
 
 ## Linux notes
 
@@ -251,7 +333,7 @@ launches the stack, and everything else ships through `git pull`. When it
 does change:
 
 ```bash
-git tag companion-v1.2.0 && git push origin companion-v1.2.0
+git tag companion-v1.2.1 && git push origin companion-v1.2.1
 ```
 
 GitHub builds the Windows installer and the Linux `.deb` + AppImage and

@@ -1,22 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { DAY_NAMES, EVERY_DAY, todayIso } from '../dates.js'
+import { STREAK_VIEWER_KEY, streakViewerHidden } from '../streaks.js'
+import Haptic from './Haptic.jsx'
 
 // Mon-first initials for the weekday toggles. Tue/Thu and Sat/Sun collide, so
 // the full name rides along in each button's title.
 const DAY_LETTERS = DAY_NAMES.map((d) => d[0])
 
-// Streak Notes shares this origin (nginx proxies /notes/ to it), which is
-// what lets the two apps share one authorization state.
+// Streak Notes and Streak Send share this origin (nginx proxies /notes/ and
+// /send/ to them), which is what lets the three apps share one authorization
+// state.
 const NOTES_URL = '/notes/'
+const SEND_URL = '/send/'
 
 // Streak emoji in the top right with the current streak count on top;
 // dropdown offers category colors, daily tasks + colors, background color,
 // and the streak emoji itself.
 export default function SettingsMenu({ categories, dailyTasks, settings, streak, onChanged, onShowTour }) {
   const [open, setOpen] = useState(false)
-  const [panel, setPanel] = useState(null) // 'categories' | 'daily' | 'background' | 'emoji' | 'failover'
+  const [panel, setPanel] = useState(null) // 'categories' | 'daily' | 'viewer' | 'background' | 'emoji' | 'failover'
   const [emojiDraft, setEmojiDraft] = useState('')
+  // Streak Viewer's hidden uids while its panel is open. Local rather than
+  // read off `settings`, which only catches up after the save and the refetch
+  // behind it: two quick toggles would otherwise both start from the old list
+  // and the second save would undo the first.
+  const [viewerHidden, setViewerHidden] = useState([])
   const [failoverDraft, setFailoverDraft] = useState('')
   const [syncStatus, setSyncStatus] = useState(null)
   const ref = useRef(null)
@@ -54,6 +63,16 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
       days_mask: patch.days_mask ?? d.days_mask ?? EVERY_DAY,
     }))
 
+  // Every toggle saves the whole list, built from the panel's own copy, so each
+  // save already includes every toggle made before it.
+  const toggleViewer = (uid) => {
+    const next = viewerHidden.includes(uid)
+      ? viewerHidden.filter((u) => u !== uid)
+      : [...viewerHidden, uid]
+    setViewerHidden(next)
+    call(() => api.setSetting(STREAK_VIEWER_KEY, JSON.stringify(next)))
+  }
+
   const emoji = settings.streak_emoji || '🔥'
   const cyberpunk = settings.cyberpunk_skin === '1'
 
@@ -62,14 +81,24 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
       <button className="pfp" onClick={() => { setOpen(!open); setPanel(null) }} aria-label="settings">
         {emoji}
         <span className="streak-badge">{streak}</span>
+        <Haptic />
       </button>
 
       {open && !panel && (
         <div className="dropdown">
-          <button onClick={() => setPanel('categories')}>Change category colors</button>
-          <button onClick={() => setPanel('daily')}>Change daily tasks + colors</button>
-          <button onClick={() => setPanel('background')}>Change background color</button>
-          <button onClick={() => { setEmojiDraft(emoji); setPanel('emoji') }}>Change streak emoji</button>
+          <button onClick={() => setPanel('categories')}>Change category colors<Haptic /></button>
+          <button onClick={() => setPanel('daily')}>Change daily tasks + colors<Haptic /></button>
+          <button
+            onClick={() => {
+              setViewerHidden(streakViewerHidden(settings[STREAK_VIEWER_KEY]))
+              setPanel('viewer')
+            }}
+          >
+            Streak Viewer
+            <Haptic />
+          </button>
+          <button onClick={() => setPanel('background')}>Change background color<Haptic /></button>
+          <button onClick={() => { setEmojiDraft(emoji); setPanel('emoji') }}>Change streak emoji<Haptic /></button>
           {/* A setting rather than local state, so the skin follows the account
               to every device like the background color does. */}
           <button
@@ -78,8 +107,9 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
             onClick={() => call(() => api.setSetting('cyberpunk_skin', cyberpunk ? '0' : '1'))}
           >
             {cyberpunk ? '◉' : '○'} Cyberpunk skin
+            <Haptic />
           </button>
-          <button onClick={() => { setOpen(false); onShowTour?.() }}>Show intro tour</button>
+          <button onClick={() => { setOpen(false); onShowTour?.() }}>Show intro tour<Haptic /></button>
           <button
             onClick={() => {
               // The stored value is a JSON array; the editor is one URL per
@@ -94,12 +124,18 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
             }}
           >
             Backups &amp; failover
+            <Haptic />
           </button>
           {/* Streak Notes is a separate app on the same origin, so this is a
               plain navigation: one oauth2-proxy session already covers both
               and there is no second login on the way over. */}
           <button className="launch-notes" onClick={() => { window.location.href = NOTES_URL }}>
             Launch Streak notes
+            <Haptic />
+          </button>
+          <button className="launch-send" onClick={() => { window.location.href = SEND_URL }}>
+            Launch Streak Send
+            <Haptic />
           </button>
         </div>
       )}
@@ -126,6 +162,7 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
               onClick={() => call(() => api.setSetting('streak_emoji', emojiDraft.trim()))}
             >
               Save
+              <Haptic />
             </button>
           </div>
           <div className="panel-row">
@@ -162,8 +199,9 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
               }}
             >
               Save
+              <Haptic />
             </button>
-            <button onClick={() => call(() => api.syncNow())}>Sync now</button>
+            <button onClick={() => call(() => api.syncNow())}>Sync now<Haptic /></button>
           </div>
           {syncStatus && (
             <div className="panel-row">
@@ -199,6 +237,7 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
                 onClick={() => call(() => api.deleteCategory(c.id))}
               >
                 ✕
+                <Haptic kind="warning" />
               </button>
             </div>
           ))}
@@ -206,6 +245,7 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
             onClick={() => call(() => api.createCategory({ name: 'New category', color: '#7a7a7a' }))}
           >
             + Add category
+            <Haptic />
           </button>
         </div>
       )}
@@ -232,6 +272,7 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
                     onClick={() => call(() => api.deleteDailyTask(d.id))}
                   >
                     ✕
+                    <Haptic kind="warning" />
                   </button>
                 </div>
                 <div className="panel-row panel-days">
@@ -247,6 +288,7 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
                         onClick={() => updateDaily(d, { days_mask: mask ^ (1 << i) })}
                       >
                         {letter}
+                        <Haptic />
                       </button>
                     )
                   })}
@@ -261,7 +303,52 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
             onClick={() => call(() => api.createDailyTask({ name: 'New daily task', color: '#f9e2ce' }, todayIso()))}
           >
             + Add daily task
+            <Haptic />
           </button>
+        </div>
+      )}
+
+      {open && panel === 'viewer' && (
+        <div className="dropdown panel">
+          <div className="panel-title">Streak Viewer</div>
+          <div className="panel-row">
+            <span className="panel-hint">
+              Checked daily tasks color the calendar. The streak count and the
+              daily bar still use every task.
+            </span>
+          </div>
+          {dailyTasks.map((d) => {
+            const on = !viewerHidden.includes(d.uid)
+            return (
+              <button
+                key={d.id}
+                type="button"
+                role="checkbox"
+                aria-checked={on}
+                className={`viewer-toggle ${on ? 'on' : ''}`}
+                // A backend that predates the uid field gives the setting
+                // nothing to name the task by, so it always counts there.
+                disabled={!d.uid}
+                onClick={() => toggleViewer(d.uid)}
+              >
+                <span className="viewer-check">{on ? '☑' : '☐'}</span>
+                <span className="viewer-swatch" style={{ background: d.color }} />
+                <span className="viewer-name">{d.name}</span>
+                {/* Parked tasks are due on no day, so they never color
+                    anything whichever way this is set. */}
+                {(d.days_mask ?? EVERY_DAY) === 0 && <span className="viewer-note">parked</span>}
+                <Haptic />
+              </button>
+            )
+          })}
+          {dailyTasks.length === 0 && (
+            <div className="panel-row"><span className="panel-hint">No daily tasks yet.</span></div>
+          )}
+          {dailyTasks.length > 0 && dailyTasks.every((d) => d.uid && viewerHidden.includes(d.uid)) && (
+            <div className="panel-row">
+              <span className="panel-hint">Nothing checked, so the calendar stays uncolored.</span>
+            </div>
+          )}
         </div>
       )}
 

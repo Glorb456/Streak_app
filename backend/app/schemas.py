@@ -1,4 +1,5 @@
 import datetime as dt
+import uuid
 
 from pydantic import BaseModel, Field
 
@@ -56,6 +57,10 @@ class TaskReorder(BaseModel):
 
 class DailyTask(BaseModel):
     id: int
+    # The sync identity, the same on every node (id is node-local). Exposed so
+    # a setting that names daily tasks — the Streak Viewer's hidden list — still
+    # means the same tasks after the settings row syncs to a backup.
+    uid: uuid.UUID
     name: str
     color: str
     position: int

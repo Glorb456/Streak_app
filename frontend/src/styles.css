@@ -160,6 +160,9 @@ body {
   border-radius: 0 0 6px 6px;
   color: #b39bff;
 }
+/* The second destination, directly under the first and sharing its divider;
+   Streak Send's own muted green, as the line above is Streak Notes' violet. */
+.dropdown button.launch-send { color: #8fbc9c; }
 .panel-title { font-weight: 600; padding: 6px 10px; font-size: 13px; color: #aaa; }
 .panel-row {
   display: flex;
@@ -171,7 +174,9 @@ body {
   width: 30px; height: 26px;
   border: none; background: none; cursor: pointer;
 }
-.panel-row input:not([type='color']) {
+/* Direct children only (here, in the touch font rule and in the skin): a
+   button in the row carries a <Haptic /> switch, which must not be restyled. */
+.panel-row > input:not([type='color']) {
   flex: 1;
   background: #1a1a1a;
   border: 1px solid #3a3a3a;
@@ -198,6 +203,16 @@ body {
 }
 .dropdown .day-toggle:hover { background: rgba(255,255,255,0.08); }
 .dropdown .day-toggle.on { background: #2f6fed; border-color: #2f6fed; color: white; }
+/* Streak Viewer rows: one checkbox per daily task. Two classes for the same
+   reason as .day-toggle. */
+.dropdown .viewer-toggle { display: flex; align-items: center; gap: 8px; }
+.dropdown .viewer-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
+.viewer-check { width: 1.1em; flex: none; color: #888; }
+.viewer-toggle.on .viewer-check { color: #2f6fed; }
+.viewer-swatch { width: 12px; height: 12px; flex: none; border-radius: 3px; }
+.viewer-name { min-width: 0; overflow-wrap: anywhere; }
+.viewer-toggle:not(.on) .viewer-name { color: #888; }
+.viewer-note { margin-left: auto; flex: none; font-size: 11px; color: #777; }
 
 /* ---------- sync status menu ---------- */
 /* Deliberately after `.dropdown button`: these tie with it on specificity and
@@ -936,7 +951,7 @@ body {
   textarea,
   select,
   .notes-line textarea,
-  .panel-row input:not([type='color']) {
+  .panel-row > input:not([type='color']) {
     font-size: 16px;
   }
   /* The title clears the floor several times over; it needs a rule here only
@@ -1457,6 +1472,51 @@ body {
 .tour-actions .tour-skip { background: transparent; border-color: transparent; color: #888; }
 .tour-actions .tour-skip:hover { color: #bbb; }
 
+/* ---------- haptics ---------- */
+/* <Haptic /> (components/Haptic.jsx): a transparent label laid over a tappable
+   element so the tap lands on it and ticks its hidden switch. It has to cover
+   the host's box exactly, because the iPhone ticks only where the finger
+   actually lands on the label. */
+.haptic {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  /* The UA sheet gives a label cursor:default, which would hide the host's
+     pointer on desktop. */
+  cursor: inherit;
+}
+/* Hidden with visibility, never display:none or appearance:none. A hidden
+   switch is never hit-tested, so a pan that starts on the label stays a
+   scroll (WebKit's switch claims any touch that starts on it), and it can't
+   take focus away from a field being typed in. Stripping its native look is
+   reported to silence the tick, so nothing here restyles it. */
+.haptic > input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  visibility: hidden;
+}
+/* The host has to be a containing block for inset:0 to mean its box.
+   Zero-specificity, so a host that already positions itself (the fixed
+   launcher, the avatar) keeps its own rule. */
+:where(:has(> .haptic)) { position: relative; }
+/* A disabled button gets no click, so its label must not take one either —
+   that would tick for a tap that does nothing. */
+:disabled > .haptic { display: none; }
+/* inset:0 stops at the padding box. On these small circles a 2px border is a
+   real share of the target, and a tap on it would act without ticking. */
+.check-circle > .haptic,
+.pfp > .haptic { inset: -2px; }
+/* A container's label is its first child and covers its static content, so
+   the interactive children have to be positioned to stack back above it
+   (positioned boxes paint, and are hit-tested, in tree order). A check-circle
+   already is, through its own label; these are the ones that aren't. */
+.task-card,
+.day-list-item .drag-handle { position: relative; }
+
 /* ---------- cyberpunk skin ----------------------------------------------
    Toggled from settings (cyberpunk_skin = '1'), applied as a class on .app so
    every override below is scoped and the default look is untouched when off.
@@ -1561,9 +1621,12 @@ body {
 }
 .cyberpunk .dropdown button:hover { background: rgba(232, 53, 44, 0.12); }
 .cyberpunk .dropdown button.launch-notes { border-top-color: var(--cp-border); color: var(--cp-cyan); }
+.cyberpunk .dropdown button.launch-send { color: #5fd38d; }
 .cyberpunk .dropdown .day-toggle { border-color: var(--cp-border); border-radius: 0; }
 .cyberpunk .dropdown .day-toggle.on { background: var(--cp-red); border-color: var(--cp-red); }
-.cyberpunk .panel-row input:not([type='color']) {
+.cyberpunk .viewer-toggle.on .viewer-check { color: var(--cp-red-bright); }
+.cyberpunk .viewer-swatch { border-radius: 0; }
+.cyberpunk .panel-row > input:not([type='color']) {
   background: #0d0d11;
   border-color: var(--cp-border);
   border-radius: 0;

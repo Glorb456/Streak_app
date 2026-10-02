@@ -22,9 +22,9 @@
     button.plain { background: transparent; color: #bbb; border: 1px solid #3a3a3a; }
     button:disabled { background: #555; cursor: not-allowed; }
     #tools { font-size: 13px; line-height: 1.6; }
-    #tools .bad { color: #e0553e; }
-    #tools .good { color: #3fb56b; }
-    #tools code { background: #111; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+    #tools .bad, .bad { color: #e0553e; }
+    #tools .good, .good { color: #3fb56b; }
+    code { background: #111; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
     #log {
       background: #111; border: 1px solid #333; border-radius: 6px; padding: 10px;
       font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 12px; min-height: 70px;
@@ -34,25 +34,51 @@
     .row.check label { width: auto; }
     .row.check input { margin: 0 6px 0 0; }
     [hidden] { display: none !important; }
+    .modes { display: grid; gap: 8px; margin: 10px 0 4px; }
+    .mode {
+      display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px;
+      border: 1px solid #3a3a3a; border-radius: 8px; background: #202020; cursor: pointer;
+    }
+    .mode:has(input:checked) { border-color: #2f6fed; background: #1d2433; }
+    .mode input { margin: 3px 0 0; }
+    .mode b { color: #e6e6e6; font-size: 14px; }
+    .mode span { display: block; color: #9a9a9a; font-size: 12px; margin-top: 2px; }
+    #roleText { color: #e6e6e6; font-size: 13px; }
+    #updateInfo { font-size: 13px; line-height: 1.6; }
+    #updateInfo ul { margin: 4px 0; padding-left: 18px; color: #bbb; font-size: 12px; }
   </style>
 </head>
 <body>
   <h1>Streak Companion</h1>
-  <p>This machine runs its own full copy of Streak in Docker and keeps it in sync.</p>
+  <p id="intro">This machine runs its own full copy of Streak in Docker.</p>
   <div id="tools">checking for Docker and Git…</div>
 
+  <!-- First launch only: how this computer should run. After install the role
+       is shown below and changed only through "Change role". -->
+  <section id="welcome" hidden>
+    <h2>How should this computer run Streak?</h2>
+    <div class="modes">
+      <label class="mode"><input type="radio" name="mode" value="standalone" />
+        <div><b>Standalone</b>
+          <span>Just this computer — no other machine needed. Only this computer can open it, with no
+          Google login and nothing to set up. You can connect it to a host later.</span></div></label>
+      <label class="mode"><input type="radio" name="mode" value="backup" />
+        <div><b>Backup</b>
+          <span>Your main Streak host runs elsewhere. This computer keeps a full copy, syncs with it every
+          ~30 s, and keeps working when the host is down.</span></div></label>
+      <label class="mode"><input type="radio" name="mode" value="host" />
+        <div><b>Host</b>
+          <span>This is the main machine. Other computers sync with it as backups.</span></div></label>
+    </div>
+  </section>
+
   <h2>This machine</h2>
-  <div class="row"><label>Role</label>
-    <select id="role">
-      <option value="backup">Backup — syncs with a host every ~30s, serves when the host is down</option>
-      <option value="host">Host — the main machine other nodes sync with</option>
-    </select>
-  </div>
+  <div class="row" id="roleRow" hidden><label>Role</label><span id="roleText"></span></div>
   <div class="row"><label>Repository URL</label><input type="text" id="repoUrl" placeholder="https://github.com/you/streak.git" /></div>
   <div class="row"><label>Install folder</label><input type="text" id="repoDir" /><button class="plain" id="pick">Browse…</button></div>
-  <div class="row"><label>Sync token</label><input type="password" id="token" placeholder="shared secret, same on all your nodes" /></div>
+  <div class="row" id="tokenRow"><label>Sync token</label><input type="password" id="token" placeholder="shared secret, same on all your nodes" /><button class="plain" id="genToken" hidden>Generate</button></div>
   <div class="row" id="upstreamRow"><label>Host URL (upstream)</label><input type="text" id="upstream" placeholder="http://100.x.y.z:3000 (host's Tailscale IP) or its Funnel URL" /></div>
-  <div class="row"><label>This machine's Funnel callback</label><input type="text" id="redirectUrl" placeholder="https://this-pc.tailXXXX.ts.net/oauth2/callback (optional until you Funnel this node)" /></div>
+  <div class="row" id="redirectRow"><label>This machine's Funnel callback</label><input type="text" id="redirectUrl" placeholder="https://this-pc.tailXXXX.ts.net/oauth2/callback (optional until you Funnel this node)" /></div>
   <div class="row check" id="autostartRow" hidden>
     <label><input type="checkbox" id="autostart" />Start the companion when I log in (tray only; the stack comes up, no window)</label>
   </div>
@@ -61,7 +87,12 @@
     power cut even before anyone logs in — this only adds the tray icon and the daily
     update check.
   </p>
-  <p class="hint">
+  <p class="hint" id="hintStandalone">
+    Standalone: Streak listens on 127.0.0.1:3000 only, so nothing else on your network can open it,
+    and there is no Google login, Funnel or sync token. To sync with a host later, use
+    <b>Change role</b> once it is installed.
+  </p>
+  <p class="hint" id="hintSynced">
     The token must match the host's SYNC_TOKEN. For web-client failover, add this
     machine's Funnel URL to the chain under Settings → Backups &amp; failover inside Streak.
   </p>
@@ -72,6 +103,42 @@
     <button class="plain" id="open">Open Streak</button>
     <span id="status" class="hint"></span>
   </div>
+
+  <section id="changeRole" hidden>
+    <h2>Change role</h2>
+    <p class="hint" id="changeHint"></p>
+    <div class="row"><label>New role</label><select id="newRole"></select></div>
+    <div id="newBackupFields">
+      <div class="row"><label>Host URL</label><input type="text" id="newUpstream" placeholder="http://100.x.y.z:3000 (host's Tailscale IP) or its Funnel URL" /></div>
+      <div class="row"><label>Host's sync token</label><input type="password" id="newToken" placeholder="the host's SYNC_TOKEN" /><button class="plain" id="testHost">Test connection</button></div>
+      <p class="hint">
+        Before anything changes you are asked what happens to the data already on this computer:
+        <b>merge</b> it into the host's, or <b>replace</b> it with the host's. A copy of it is saved to
+        <code>local-backups</code> in the install folder either way.
+      </p>
+    </div>
+    <div id="newHostFields">
+      <div class="row"><label>Sync token</label><input type="password" id="newHostToken" placeholder="a long random secret" /><button class="plain" id="genHostToken">Generate</button></div>
+      <p class="hint">Give this token to every backup that should sync with this computer.</p>
+    </div>
+    <div class="row"><button id="changeRoleBtn">Change role…</button></div>
+  </section>
+
+  <section id="updates">
+    <h2>Updates</h2>
+    <p class="hint">
+      Streak updates by pulling the latest code from GitHub into the install folder and rebuilding
+      the stack here. Your tasks and notes are not touched.
+    </p>
+    <div id="updateInfo"></div>
+    <div class="row">
+      <button class="plain" id="checkUpdate">Check GitHub for updates</button>
+      <button id="applyUpdate" disabled>Update now</button>
+    </div>
+    <div class="row check">
+      <label><input type="checkbox" id="autoUpdate" />Update automatically once a day</label>
+    </div>
+  </section>
 
   <h2>Buddy mirror (host someone else's backup)</h2>
   <p class="hint">
@@ -88,12 +155,14 @@
   <script>
     const $ = (id) => document.getElementById(id)
     const log = (m) => { $('log').textContent += m + '\n'; $('log').scrollTop = 1e9 }
-    const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
     // Turn `backticked` fragments in a tool message into <code> for readability.
     const codeify = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>')
     window.companion.onLog(log)
 
     let platform = 'win32'
+    let cfg = {}
+    let roles = {}
 
     async function refresh() {
       const t = await window.companion.checkTools()
@@ -114,33 +183,91 @@
       $('status').textContent = await window.companion.stackStatus()
     }
 
+    // The role the form is describing: the installed one, or the first-run pick.
+    function currentRole() {
+      if (cfg.installed) return cfg.role || 'backup'
+      const picked = document.querySelector('input[name=mode]:checked')
+      return picked ? picked.value : 'standalone'
+    }
+
+    function onRole() {
+      const role = currentRole()
+      const standalone = role === 'standalone'
+      $('tokenRow').hidden = standalone
+      $('redirectRow').hidden = standalone
+      $('upstreamRow').hidden = role !== 'backup'
+      $('genToken').hidden = role !== 'host'
+      $('hintStandalone').hidden = !standalone
+      $('hintSynced').hidden = standalone
+    }
+
+    const CHANGE_HINTS = {
+      standalone: 'Standalone now: this computer is the whole chain. Connect it to a host as a backup, or make it the host other machines sync with.',
+      backup: 'Backup now. To sync with a different address of the same host, edit Host URL above instead.',
+      host: 'Host now. Turning it into a backup of another host asks what to do with the data here first.',
+    }
+
+    function fillRoleChange() {
+      const role = currentRole()
+      $('roleText').textContent = roles[role] || role
+      $('changeHint').textContent = CHANGE_HINTS[role] || ''
+      const sel = $('newRole')
+      sel.innerHTML = ''
+      for (const [value, label] of Object.entries(roles)) {
+        if (value === role) continue
+        const o = document.createElement('option')
+        o.value = value
+        o.textContent = label
+        sel.appendChild(o)
+      }
+      $('newUpstream').value = $('newUpstream').value || cfg.upstream || ''
+      onNewRole()
+    }
+
+    function onNewRole() {
+      $('newBackupFields').hidden = $('newRole').value !== 'backup'
+      $('newHostFields').hidden = $('newRole').value !== 'host'
+    }
+
     async function init() {
-      const cfg = await window.companion.getConfig()
+      cfg = await window.companion.getConfig()
       platform = cfg.platform || 'win32'
-      $('role').value = cfg.role || 'backup'
+      roles = cfg.roles || {}
+      const installed = !!cfg.installed
+      $('welcome').hidden = installed
+      $('roleRow').hidden = !installed
+      $('changeRole').hidden = !installed
+      $('install').textContent = installed ? 'Install / Update & Start' : 'Install & Start'
+      $('intro').textContent = installed
+        ? 'This machine runs its own full copy of Streak in Docker.'
+        : 'This machine will run its own full copy of Streak in Docker. Pick how it should run, then press Install & Start.'
+      const first = document.querySelector(`input[name=mode][value="${cfg.role || 'standalone'}"]`)
+      if (first) first.checked = true
       $('repoUrl').value = cfg.repoUrl || cfg.defaultRepoUrl || ''
       $('repoDir').value = cfg.repoDir || cfg.defaultRepoDir || ''
       $('repoDir').placeholder = cfg.defaultRepoDir || ''
       $('token').value = cfg.token || ''
       $('upstream').value = cfg.upstream || ''
       $('redirectUrl').value = cfg.redirectUrl || ''
+      $('newHostToken').value = cfg.token || ''
+      $('autoUpdate').checked = cfg.autoUpdate !== false
       if (platform === 'linux') {
         $('autostartRow').hidden = false
         $('autostartHint').hidden = false
         $('autostart').checked = !!cfg.autostart
       }
       onRole()
+      if (installed) fillRoleChange()
+      showVersion(null)
       refresh()
     }
 
-    function onRole() {
-      $('upstreamRow').style.display = $('role').value === 'backup' ? 'flex' : 'none'
-    }
-    $('role').addEventListener('change', onRole)
+    document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener('change', onRole))
+    $('newRole').addEventListener('change', onNewRole)
 
     async function save() {
       await window.companion.saveConfig({
-        role: $('role').value,
+        role: currentRole(),
         repoUrl: $('repoUrl').value.trim(),
         repoDir: $('repoDir').value.trim(),
         token: $('token').value.trim(),
@@ -158,17 +285,107 @@
       if (!r.ok) { log(`Could not change autostart: ${r.message}`); e.target.checked = !e.target.checked }
       else log(r.enabled ? 'Autostart entry written to ~/.config/autostart.' : 'Autostart entry removed.')
     })
+    $('genToken').addEventListener('click', async () => {
+      $('token').value = await window.companion.generateToken()
+      $('token').type = 'text'
+    })
     $('install').addEventListener('click', async () => {
       await save()
       $('install').disabled = true
       const r = await window.companion.install()
       log(r.message)
       $('install').disabled = false
-      refresh()
+      if (r.ok && !cfg.installed) await init()
+      else refresh()
     })
     $('start').addEventListener('click', async () => { await save(); await window.companion.start(); refresh() })
     $('stop').addEventListener('click', async () => { await window.companion.stop(); refresh() })
     $('open').addEventListener('click', () => window.companion.openApp())
+
+    // ---- change role
+    $('genHostToken').addEventListener('click', async () => {
+      $('newHostToken').value = await window.companion.generateToken()
+      $('newHostToken').type = 'text'
+    })
+    $('testHost').addEventListener('click', async () => {
+      $('testHost').disabled = true
+      const r = await window.companion.testHost({ upstream: $('newUpstream').value, token: $('newToken').value })
+      log(r.ok ? 'The host answered and accepted the token.' : r.message)
+      $('testHost').disabled = false
+    })
+    $('changeRoleBtn').addEventListener('click', async () => {
+      const role = $('newRole').value
+      $('changeRoleBtn').disabled = true
+      const r = await window.companion.changeRole({
+        role,
+        upstream: $('newUpstream').value,
+        token: role === 'host' ? $('newHostToken').value : $('newToken').value,
+      })
+      log(r.message || (r.ok ? 'Done.' : 'Role change failed.'))
+      $('changeRoleBtn').disabled = false
+      cfg = await window.companion.getConfig()
+      $('token').value = cfg.token || ''
+      $('upstream').value = cfg.upstream || ''
+      onRole()
+      fillRoleChange()
+      refresh()
+    })
+
+    // ---- updates
+    function showVersion(u) {
+      const parts = []
+      const cur = u?.current
+      parts.push(cur
+        ? `Streak on this machine: <code>${esc(cur.hash)}</code> · ${esc(cur.date)} · ${esc(cur.subject)}`
+        : 'Streak on this machine: ' + (cfg.installed ? 'press Check to read the installed version' : 'not installed yet'))
+      parts.push(`Companion app: v${esc(cfg.version || '?')}`)
+      if (u) {
+        if (!u.ok) {
+          parts.push(`<span class="bad">${esc(u.message)}</span>`)
+        } else if (u.behind) {
+          const list = u.incoming.map((c) => `<li><code>${esc(c.hash)}</code> ${esc(c.date)} — ${esc(c.subject)}</li>`).join('')
+          const more = u.behind > u.incoming.length ? `<li>…and ${u.behind - u.incoming.length} more</li>` : ''
+          parts.push(`<span class="good">${u.behind} update${u.behind === 1 ? '' : 's'} available</span> on <code>${esc(u.branch)}</code>:<ul>${list}${more}</ul>`)
+        } else {
+          parts.push(`<span class="good">Up to date</span> with <code>${esc(u.branch)}</code>.`)
+        }
+        if (u.ok && u.ahead) parts.push(`<span class="bad">This checkout has ${u.ahead} commit(s) GitHub doesn't, so it can't fast-forward. Sort it out by hand in the install folder.</span>`)
+        if (u.ok && u.dirty) parts.push(`<span class="bad">${u.dirty} tracked file(s) were edited in the install folder; the update stops if GitHub changed the same files.</span>`)
+        const c = u.companion
+        if (c?.checked && c.newer) {
+          parts.push(`<span class="good">Companion v${esc(c.latest.version)} is available.</span> <button class="plain" id="getCompanion">Download</button>`)
+        } else if (c?.checked) {
+          parts.push(c.latest ? 'Companion app is the latest release.' : 'No companion releases are published on GitHub yet.')
+        } else if (c) {
+          parts.push(`<span class="hint">Couldn't check for a newer companion app (${esc(c.message || 'offline')}).</span>`)
+        }
+      }
+      $('updateInfo').innerHTML = parts.join('<br>')
+      const dl = $('getCompanion')
+      if (dl) dl.addEventListener('click', () => window.companion.openRelease(u.companion.latest.url))
+      $('applyUpdate').disabled = !(u && u.ok && u.behind > 0 && !u.ahead)
+    }
+
+    $('checkUpdate').addEventListener('click', async () => {
+      $('checkUpdate').disabled = true
+      $('updateInfo').textContent = 'Asking GitHub…'
+      showVersion(await window.companion.checkUpdate())
+      $('checkUpdate').disabled = false
+    })
+    $('applyUpdate').addEventListener('click', async () => {
+      $('applyUpdate').disabled = true
+      $('checkUpdate').disabled = true
+      const r = await window.companion.applyUpdate()
+      log(r.message)
+      showVersion(await window.companion.checkUpdate())
+      $('checkUpdate').disabled = false
+      refresh()
+    })
+    $('autoUpdate').addEventListener('change', async (e) => {
+      await window.companion.saveConfig({ autoUpdate: e.target.checked })
+      log(e.target.checked ? 'Daily automatic updates on.' : 'Daily automatic updates off — use Check GitHub for updates.')
+    })
+
     $('mirrorInstall').addEventListener('click', async () => {
       const r = await window.companion.installMirror({
         envText: $('mirrorEnv').value,

@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { parseNotes, serializeNotes } from '../notes.js'
+import Haptic from './Haptic.jsx'
 
 function autoGrow(el) {
   if (!el) return
@@ -137,6 +138,7 @@ export default function NotesEditor({
             onClick={toggleType}
           >
             ✓
+            <Haptic />
           </button>
         </div>
       )}
@@ -149,7 +151,9 @@ export default function NotesEditor({
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => toggleDone(i)}
               aria-label="toggle item"
-            />
+            >
+              <Haptic kind={l.done ? 'light' : 'heavy'} />
+            </button>
           )}
           <textarea
             ref={(el) => { refs.current[i] = el; autoGrow(el) }}

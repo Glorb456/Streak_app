@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { reloadFromServer } from '../shellcache.js'
 import { ago, connState, entryAsset, shortHost, STATES } from '../syncstate.js'
+import Haptic from './Haptic.jsx'
 
 // Stamped in at build time by vite.config.js; 'dev' under the dev server.
 const BUILD = typeof __BUILD_ID__ === 'undefined' ? 'dev' : __BUILD_ID__
@@ -79,6 +80,7 @@ export default function SyncMenu({
         title={online ? 'Sync now' : 'Offline'}
       >
         {syncing ? '…' : '⟳'} <span className="label">Sync</span>
+        <Haptic />
       </button>
       <button
         className={`sync-caret tone-${tone} ${open ? 'open' : ''}`}
@@ -88,6 +90,7 @@ export default function SyncMenu({
         title="Sync status"
       >
         ▾
+        <Haptic />
       </button>
 
       {open && (
@@ -140,6 +143,7 @@ export default function SyncMenu({
             {conflicts > 0 && (
               <button className="sync-conflicts" onClick={() => { setOpen(false); onOpenConflicts() }}>
                 ⚠ {conflicts} conflict{conflicts === 1 ? '' : 's'} to review
+                <Haptic />
               </button>
             )}
           </div>
@@ -147,12 +151,13 @@ export default function SyncMenu({
           {newBuild && (
             <button className="sync-update" onClick={reloadFromServer} title={newBuild}>
               The server has a newer build than this tab — reload
+              <Haptic />
             </button>
           )}
 
           <div className="sync-foot">
             <span className="sync-build">Build {BUILD}</span>
-            <button className="sync-now" onClick={peerSync} disabled={!online}>Sync now</button>
+            <button className="sync-now" onClick={peerSync} disabled={!online}>Sync now<Haptic /></button>
           </div>
         </div>
       )}

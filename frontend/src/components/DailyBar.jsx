@@ -1,5 +1,6 @@
 import React from 'react'
 import { scheduledOn, todayIso } from '../dates.js'
+import Haptic from './Haptic.jsx'
 
 // Up to 5 daily-task cards with pastel fill, showing the status of the
 // selected day (today by default — single-click a day to inspect/edit it).
@@ -40,7 +41,9 @@ export default function DailyBar({ dailyTasks, completions, selectedDay, onToggl
               className="check-circle"
               onClick={() => onToggle(dt)}
               aria-label={`toggle ${dt.name}`}
-            />
+            >
+              <Haptic kind={done ? 'light' : 'heavy'} />
+            </button>
             <span className="daily-name">{dt.name}</span>
           </div>
         )

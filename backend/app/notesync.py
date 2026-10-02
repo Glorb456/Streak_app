@@ -60,6 +60,25 @@ async def _delete(http, base, path, ts):
         r.raise_for_status()
 
 
+async def yield_meta(http, local: str) -> None:
+    """Make this side's ordering sidecar lose the next comparison.
+
+    Rewrites it in place with mtime 0, so whatever the other side holds is
+    newer and is copied over it. Used once, on a node's first sync.
+    """
+    r = await http.get(f"{local}/file", params={"path": META})
+    if r.status_code == 404:
+        return
+    r.raise_for_status()
+    w = await http.put(
+        f"{local}/file",
+        params={"path": META, "mtime": "0"},
+        content=r.content,
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    w.raise_for_status()
+
+
 async def sync_notes(http, local: str, remote: str) -> None:
     lman, rman = await _manifest(http, local), await _manifest(http, remote)
     lfiles = {f["path"]: f for f in lman["files"]}

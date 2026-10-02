@@ -1103,3 +1103,616 @@ Details that matter:
 - Not rebuilt into the running `streak_app` stack — the backend change needs
   `docker compose up -d --build frontend` (which recreates the backends it
   depends on), and an open tab keeps its old bundle until reloaded.
+
+# 2026-09-25 — Phone stuck in a Google-login → 403 loop
+
+Reported from the iPhone: open the app, pick the Google account, confirm, get
+**403 Forbidden** — and the same three pages on every reopen. It looked tied to
+bad cell signal. It wasn't.
+
+## Cause
+
+oauth2-proxy's log had the answer: every phone callback since 09-22 — 16 of
+them, not one success — failed with `CSRF token mismatch`, and every attempt
+had the same shape:
+
+```
+GET /                 302   login starts: CSRF cookie A, off to Google with state A
+GET /sw.js            302   ~2 s later: "Initiating login" again -> cookie B replaces A
+GET /oauth2/callback  403   returns with state A, finds cookie B
+```
+
+The `/sw.js` request is the browser's own service-worker update check, which
+runs after every navigation — including the logged-out one that has just been
+redirected to Google. Two settings made that fatal:
+
+- `--skip-provider-button` means *any* unauthenticated non-API request starts a
+  login and sets the CSRF cookie, not just the page the user is looking at.
+- The CSRF cookie had one fixed name, so the second login silently replaced the
+  first one's cookie while the user was still on Google's pages.
+
+The phone had been riding on a session from before the service worker shipped
+(2026-08-26); it hit the 30-day `--cookie-expire` around 09-24, and from then
+on no login could complete. The desktop kept working only because its session
+is older. The 500 and "CSRF cookie was not found" lines in the same log are
+fallout from retrying — a replayed code, a restored callback URL, a cookie past
+its 15-minute expiry — not separate bugs.
+
+## Fix (`docker-compose.yml`, `docker-compose.mirror.yml`)
+
+1. **`--skip-auth-route=^/sw\.js$`** — the root cause. The script is static and
+   identical for every visitor, and the LAN path already served it without
+   auth. The update check now gets a 200 and starts nothing.
+2. **`--cookie-csrf-per-request=true`** plus
+   **`--cookie-csrf-per-request-limit=10`** — defence in depth. Each login
+   attempt gets its own CSRF cookie, so no other stray logged-out request (a
+   second tab, a cached shell's asset fetch on a flaky connection) can clobber
+   a login in flight. At most 11 cookies are held at once (the cap plus the
+   one being set), about 2.3 KB of Cookie header, each expiring in 15 min.
+
+`sw.js`'s header comment, `README.md` and `CLAUDE.md` now say why the script
+must stay outside auth. The README's claim that the service worker left
+"oauth2-proxy's redirects untouched" was exactly the wrong assumption.
+
+## Verification
+
+- **Reproduced and fixed offline.** Two throwaway oauth2-proxy v7.15.3
+  containers took the exact argument lists from `HEAD` and from the working
+  tree. A stand-in token endpoint let the callback get past code redemption,
+  which oauth2-proxy does *before* comparing CSRF state. Replaying the phone's
+  sequence: with nothing else mid-login both configs sign in; with the
+  `/sw.js` fetch mid-login the old config answers **403 CSRF token mismatch**
+  (the live failure, byte for byte) and the new one signs in; with any other
+  stray request mid-login, old 403s and new signs in. A session obtained
+  from the new config then reads `/api` normally.
+- **Route matrix, logged out, old vs new**: `/`, `/index.html`, `/assets/*`,
+  `/notes/`, `/oauth2/sign_in` still 302 to Google; every `/api` route still
+  401s; the sync peer routes, manifest, icons, favicon and apple-touch-icon
+  still pass. `/sw.js` is the **only** route that changed, 302 → 200. The
+  anchors hold: `/sw.js.map`, `/xsw.js` and `/foo/sw.js` are still protected.
+- Suites: task frontend **88**, notes frontend **117**, task backend **90**,
+  notes backend **78** — all passed. Both `npm run build`s are clean.
+- Applying this needs only `docker compose up -d oauth2-proxy`. No image
+  rebuild; existing sessions survive, since the cookie secret is unchanged.
+  The phone needs no update: its service worker picks up the change on its
+  next check.
+
+# 2026-09-27 — Streak Viewer
+
+A new **Streak Viewer** entry in the settings menu (right under "Change daily
+tasks + colors") opens a checklist of the daily tasks. Only the checked ones
+color the calendar, so one habit's streak can be looked at on its own. It is a
+view filter and nothing more: the streak number on the settings button and the
+daily bar still count every task, and no completion data changes.
+
+## How it's stored
+
+- One new setting, `streak_viewer_hidden`: a JSON array of the tasks that are
+  **un**checked. Storing the hidden ones rather than the shown ones means an
+  unset setting reads as "everything counts" (the old behaviour, so nothing
+  changes for anyone until they use the panel), and a daily task added later
+  starts out checked.
+- Tasks are named by **uid**, not id. Settings sync to backup and mirror nodes,
+  and a serial id means a different row there; the uid is the same everywhere.
+  So `GET /daily` (and the create/update responses) now include `uid` — the
+  only backend change: three `RETURNING`/`SELECT` lists and the `DailyTask`
+  schema. No schema migration, no sync-registry change, and an older node in
+  the chain just stores and forwards the new key like any other setting.
+- A task whose API response has no `uid` (an older backend, e.g. mid-failover)
+  always counts, and its checkbox is disabled.
+
+## Frontend
+
+- `streaks.js`: `streakViewerHidden()` parses the setting (junk reads as
+  nothing hidden) and `streakViewerTasks()` filters the daily-task list.
+  `App.jsx` hands the filtered list to `Calendar` only — Calendar uses
+  `dailyTasks` for nothing but `dayTint` — while `DailyBar` and `SettingsMenu`
+  keep the full list.
+- `SettingsMenu.jsx`: the panel keeps its own copy of the hidden list while
+  open and saves the whole list on every click. Read off the `settings` prop
+  instead, two quick clicks would both start from the pre-save list and the
+  second save would undo the first.
+- `styles.css`: `.viewer-toggle` rows (check, color swatch, name, a "parked"
+  note for tasks due on no day), with cyberpunk overrides.
+
+## Verification
+
+- Frontend unit tests: **97 passed** (88 + 9 new in `streaks.test.js`,
+  including a tint that turns red → green → none as tasks are unchecked).
+  `npm run build` clean.
+- Backend: **92 passed** (90 + 2 in `test_daily.py`: every listed task has a
+  distinct uid, and it is the same across create, update and list).
+- Real browser (Playwright/Chromium) against a throwaway stack — own compose
+  project, tmpfs Postgres, no published ports, torn down afterwards: baseline
+  tints unchanged with the setting unset; the settings menu keeps every old
+  entry in order; unchecking a task recolors the calendar immediately, leaves
+  the streak badge and daily bar alone, and survives a reload; two rapid
+  clicks both stick; a new daily task appears checked; the daily-tasks panel
+  and outside-click close still work; the panel fits a 390 px phone with no
+  horizontal scroll; no page errors. Checked in both skins.
+- Not rebuilt into the running `streak_app` stack. Both halves need
+  `docker compose up -d --build backend frontend`. Either half alone is safe:
+  a new frontend on an old backend gets no uids, so every task counts and the
+  checkboxes are disabled; an old frontend ignores the extra field.
+  Until then the live app is unchanged.
+
+# 2026-10-01 — Companion: standalone mode, role changes, in-app updates
+
+Asked for: a companion install that needs no host computer at all — just the
+companion on one Windows (or Linux) machine — that listens on `127.0.0.1`
+instead of every interface and never involves Google login. A standalone
+machine must be able to become a backup later from Settings, asking first
+whether to wipe or merge its data. And Settings gets an update feature that
+checks GitHub for the latest changes.
+
+## Found on the way
+
+- **A fresh companion install could not start at all.** `docker-compose.yml`
+  had `env_file: .env.oauth`, which Compose treats as mandatory, and the file
+  is gitignored and never written by the companion — so `docker compose up`
+  failed with "env file .env.oauth not found" on every machine the companion
+  set up, unless `.env.oauth` had been copied in by hand first.
+- `execFile`'s default 1 MB output buffer could kill a first `up --build`
+  (every npm/pip/vite line is printed). `run()` now allows 64 MB.
+- `stackStatus()` only understood one-JSON-object-per-line `compose ps`
+  output; older Compose prints one JSON array, which read as "stopped". Both
+  forms are parsed now.
+
+## Stack (`docker-compose.yml`, `.env.example`)
+
+- `frontend.ports` is `"${FRONTEND_PUBLISH:-3000}:80"`. Unset it is the old
+  `3000:80` (every interface, the LAN path); a standalone node writes
+  `127.0.0.1:3000`.
+- oauth2-proxy: `env_file` is `{path: .env.oauth, required: false}`, and
+  `deploy.replicas: ${OAUTH_PROXY_REPLICAS:-1}`. The companion writes 0 for a
+  standalone node and for any node without `.env.oauth` — there the proxy
+  could only crash-loop, and Docker would create `authenticated-emails.txt`
+  as a root-owned *directory* for its bind mount.
+- On the live host (`.env` without the new variables) `docker compose config`
+  is identical except for an added `deploy: replicas: 1`. The oauth2-proxy
+  config hash does change (because of `required: false`), so the next full
+  `docker compose up -d` here recreates that one container once (about a
+  second; sessions survive, the cookie secret is unchanged).
+  `docker compose up -d --build frontend` does not touch it. Every other
+  service's hash is unchanged.
+- Needs Compose ≥ 2.24 (`required:` on `env_file`), which is what Ubuntu
+  24.04's `docker-compose-v2` ships. Checked on 2.24.6 and 5.4.0.
+
+## Backend: a node's first sync (`sync.py`, `notesync.py`)
+
+A backup has always started empty and simply received the host's rows. A
+standalone machine merging into a host does not: it holds its own seed rows
+under its own uids. Left to the plain merge, the first sync would have pushed
+a second copy of every seed category to the host, let the stock
+`background_color` stamped at install time beat the host's older real one,
+brought back seed categories the host deleted, and — worst — pushed seed
+daily tasks with no completions, which read as missed on every past day and
+reset the host's streak to 0.
+
+`adopt_host_identities()` runs once, before a node's first-ever pull (gate:
+no `sync_peers` row has a `last_pull`), against the host's full export:
+
+- a local category or daily task with the same name (trimmed,
+  case-insensitive; daily tasks prefer the same active state) takes the host
+  row's uid and is stamped 1970, so the pull that follows overwrites it with
+  the host's version — local tasks keep their category, completions merge
+  into the host's;
+- local settings the host also has are stamped 1970 (host wins);
+  `streak_viewer_hidden`, the one setting that names rows by uid, is rewritten
+  to the adopted uids when the host has none of its own;
+- a local row that is still exactly a seed row, never used, and has no
+  namesake is dropped (no tombstone — the host never knew its uid);
+  `SEED_CATEGORIES` / `SEED_DAILY_TASKS` are pinned to `002_seed.sql` by a
+  test;
+- a kept local daily task is backfilled as done on scheduled days before its
+  first local completion (or before today if it has none), inside the streak
+  window — the same rule a create gets, seen from the host's side.
+
+Everything runs under `streak.sync = 'on'` in one transaction and is
+idempotent. On an empty node (every fresh backup and mirror) it changes
+nothing, and nodes that have synced before never run it.
+
+`notesync.yield_meta()` applies the same rule to the notebook's ordering /
+colour sidecar: it is rewritten with mtime 0 so the host's copy wins.
+Otherwise the joining node's (newer) sidecar would replace the host's section
+order and colours. It runs at the *start* of the first cycle: the backend
+doesn't wait for the notes container, and a failure there must fail the cycle
+before anything is pulled, so the retry still counts as the first sync. Pages
+need nothing new — a page on both sides already keeps a "(conflict …)" copy.
+
+`/api/sync/status` carries the counts as `first_sync` (adopted, dropped,
+backfilled, settings).
+
+## Companion (`companion/`, version 1.2.0)
+
+- `stack.js` (new) holds everything that touches git, Docker and the `.env`:
+  the old `run`/`haveTools`/`installOrUpdate`/`writeEnv`/`stackStatus` moved
+  here unchanged in behaviour, plus the role changes and update checks. It has
+  no Electron dependency, so it is unit-tested with plain node
+  (`companion/test/stack.test.js`). `main.js` keeps windows, dialogs, tray and
+  IPC. `package.json`'s `build.files` lists `stack.js` — without that the
+  installer would ship a companion that crashes on start.
+- **First run** asks how this computer runs Streak: Standalone (pre-selected),
+  Backup or Host, and shows only the fields that role needs. Standalone's
+  `.env` is `FRONTEND_PUBLISH=127.0.0.1:3000` + `OAUTH_PROXY_REPLICAS=0` and
+  no `SYNC_*` lines, so the sync endpoints stay off (403).
+- **Change role** (once installed) moves between the three. To a backup:
+  host URL + token, **Test connection** (an export "since tomorrow", so it is
+  cheap and proves reachability, Streak-ness and the token), then a native
+  dialog: **Merge / Replace / Cancel**, and Replace asks a second time. Both
+  take a safety copy first — `pg_dump --clean` plus the notebook files, with a
+  restore README — into `<install>/local-backups/<timestamp>/` (gitignored).
+  Replace then stops the stack, empties the notebook (falling back to a
+  one-off root container if this account can't delete the container-owned
+  files), removes `<project>_streak_pgdata`, and starts as a backup — exactly
+  what a fresh backup install starts from. Merge just restarts as a backup and
+  lets the backend's first sync do the work. Afterwards it follows
+  `/api/sync/status` and reports the first sync. To host (needs a token,
+  Generate button) or to standalone, only the `.env` changes and the data
+  stays. An installed node's role cannot be changed through `config:save`, so
+  nothing skips the merge-or-replace question.
+- **Updates** section: shows the commit this machine runs. **Check GitHub for
+  updates** runs `git fetch` and lists the incoming commits (and warns about
+  local commits or edited tracked files that would stop a fast-forward).
+  **Update now** is the existing pull + rebuild. It also asks the GitHub API
+  whether a newer `companion-v*` release exists and offers its download page
+  (`open:release` only opens GitHub release URLs). The daily auto-update gets
+  a checkbox (`autoUpdate`, on by default, as before). The tray's "Check for
+  updates" is unchanged; the tray hides "Sync now" on a standalone node.
+- The shell only reaches a machine with a new installer: bump done
+  (`1.1.0` → `1.2.0`); tag `companion-v1.2.0` to publish it.
+
+## Companion update path — keep it working
+
+Every companion-managed machine updates itself by running, in its install
+folder, `git pull --ff-only` and then `docker compose up -d --build`, from a
+companion shell that may be several releases old. Each edit to this repo has
+to keep that working:
+
+1. **Never rewrite published history on `main`.** A force-push makes
+   `--ff-only` refuse, and every node silently stops updating.
+2. **Never track a file a node writes or edits.** The companion writes `.env`,
+   `.env.mirror`, `mirror-emails.txt` and `local-backups/`; nodes hold
+   `.env.oauth`, `authenticated-emails.txt` and `notes/notebook/*`. All are
+   gitignored — keep it that way, and add any new machine-local path to
+   `.gitignore` in the same change that introduces it. A tracked file
+   modified locally can block the pull.
+3. **Every compose variable needs a default** (`${VAR:-…}`) that reproduces
+   the behaviour from before it existed: a node gets the new compose file
+   through the pull but keeps its old `.env`. Check with
+   `docker compose config` on a `.env` that lacks the variable. A new
+   `env_file` must be `required: false` unless every node is sure to have it.
+4. **The `.env` names the companion writes are an interface:** `SYNC_ROLE`,
+   `SYNC_TOKEN`, `SYNC_UPSTREAM`, `SYNC_INTERVAL`, `OAUTH_REDIRECT_URL`,
+   `FRONTEND_PUBLISH`, `OAUTH_PROXY_REPLICAS`. Older companions keep writing
+   the old names until their machine installs a new release, so never rename
+   or repurpose one; add a new variable instead.
+5. **Stay within Compose 2.24** (Ubuntu 24.04's packaged version). Newer
+   compose-file features need checking against 2.24.6
+   (`docker:25.0.3-cli` carries it).
+6. **Keep the project name `streak_app` and the volume `streak_pgdata`.** A
+   rename orphans every node's database, and the companion's Replace removes
+   `<project>_streak_pgdata` by name.
+7. **Schema changes go in idempotent init SQL** (`IF NOT EXISTS` /
+   `ADD COLUMN IF NOT EXISTS`). A node upgrades in place by pull + rebuild,
+   and never runs a migration step by hand.
+8. **Keep `GET /api/health`, `GET /api/sync/status` and
+   `GET /api/sync/peer/export?since=` working** — the companion's Test
+   connection and its first-sync report use them, against hosts that may run
+   older or newer code.
+9. **Inside `companion/`:** every file `main.js` requires goes in
+   `package.json` → `build.files`; bump `version` before tagging
+   `companion-v*`; keep the update check reading `companion-v<semver>` tags.
+
+## Verification
+
+- Task backend: **98 passed** (92 + 6 in `test_sync.py`). They pin the seed
+  fingerprint against `002_seed.sql`; same-named rows folding into the host's
+  with the host winning (a local task keeps its category, now under the host
+  uid; the stock background loses to the host's); used or edited rows kept and
+  a used seed daily task backfilled only before its first tick; the
+  Streak-Viewer uid rewrite; idempotency; and, through `sync_cycle()` with a
+  mocked host, that the adoption runs on the first-ever pull and never again.
+- Companion: **12 passed** (`node --test`): the `.env` per role (a backup with
+  `.env.oauth` writes exactly the old lines), the GitHub release pick and
+  version compare, the commit parser, the first-sync report, and the host
+  probe against a local server (good token, 401, 403, HTML, redirect,
+  unreachable). `main.js` was also loaded under a stubbed Electron and every
+  new IPC handler called: guards, cancel paths, and an installed node's role
+  surviving `config:save`.
+- **End to end, real stacks, real `stack.js`**, inside an isolated
+  Docker-in-Docker daemon (Compose 2.24.6) so neither `streak_app` nor port
+  3000 was the live deployment's. Steps:
+  1. A hand-managed host with data was set up.
+  2. A companion standalone install came up with 5 containers and no
+     oauth2-proxy, on `127.0.0.1:3000` only (unreachable from another
+     container, while the host's port was reachable), with no stray
+     `authenticated-emails.txt`.
+  3. The update check saw a new commit on the origin, pulled it and rebuilt;
+     the node was still standalone with its data intact.
+  4. Standalone → host → standalone opened and closed the port, with the data
+     untouched.
+  5. **Merge** into the host: a safety copy was saved. Afterwards the host had
+     no duplicate categories or daily tasks, its deleted seed category stayed
+     deleted, and its colours, background, section colours and **streak (5)**
+     were unchanged. All of the node's tasks, its category, its daily task and
+     its notes page arrived, there were 0 conflicts, and the node mirrored the
+     host.
+  6. Back to standalone with a local-only task, then **Replace** through the
+     notes-clearing fallback: the node was emptied and refilled from the host,
+     the local-only task was gone (and present in the safety copy's dump), the
+     host was untouched, the notes matched, and `.gitkeep` survived.
+  7. Backup → standalone: 5 containers, loopback only.
+- oauth2-proxy scale-down 1 → 0 (a node with `.env.oauth` going standalone)
+  removes the container on both Compose 2.24.6 and 5.4.0.
+- Live host: `docker compose config` before and after differs only by
+  `deploy: replicas: 1`, with the same oauth2-proxy environment; the service
+  hashes are unchanged except oauth2-proxy's (see *Stack* above).
+- Unchanged suites: task frontend **97**, notes frontend **117**, notes
+  backend **78**. Both `npm run build`s are clean.
+- Not rebuilt into the running `streak_app` stack. The backend change needs
+  `docker compose up -d --build frontend`; on its own it is a no-op on a host,
+  which never runs the sync engine. The companion changes reach a machine only
+  through a new installer: tag `companion-v1.2.0` after pushing.
+
+# 2026-10-01 — Haptic feedback on the iPhone web app
+
+Asked for: a tick under the finger across the task app. Specifically a hard
+click for checking a task off, a small one for reordering, a small one for
+picking a new day, and feedback on menu items everywhere.
+
+## What the platform allows (read before changing any of this)
+
+iOS Safari has never had `navigator.vibrate`. The only haptic WebKit gives a
+page is the system tick an `<input type="checkbox" switch>` plays when it
+toggles (iOS 18+). **Since iOS 26.5 (May 2026, WebKit bug 309082) it plays
+only when the toggle comes from a real tap landing on a `<label>` for that
+switch.** A scripted `label.click()` forwards an untrusted click, and
+untrusted clicks are silent. The consequences:
+
+- **Taps work**, through an invisible label laid over the tapped element.
+- **There is one tick at one strength.** "Hard" and "small" can't be told
+  apart on an iPhone. The kinds below differ only on Android, where
+  `navigator.vibrate` takes real durations.
+- **Drags can't tick on iOS 26.5+.** A drag never produces a click. Reorder
+  haptics go through the scripted path, which works on Android and on iOS
+  18.0–26.4 and does nothing on 26.5+.
+- Settings → Sounds & Haptics → System Haptics off silences all of it, and
+  iPads have no Taptic Engine.
+
+## How it's built
+
+- **`frontend/src/components/Haptic.jsx`** renders
+  `<label class="haptic"><input type="checkbox" switch></label>` inside its
+  host. The tap lands on the label, so the click bubbles to the host exactly
+  as before (the host's `onClick` is untouched, but `e.target` is now the
+  label). The label then forwards a click to the switch, which ticks. That
+  second click is stopped at the switch, or every host would see each tap
+  twice. The label's own `onClick` calls `buzz(kind)` for Android.
+  Placement: **last child in a button** (covers everything it draws);
+  **first child in a container** whose children include buttons (a task row,
+  a day cell), with those buttons positioned so they stack back above it.
+- **`frontend/src/haptics.js`**: `PATTERNS` (selection 5 ms, light 10,
+  heavy 30, warning 20-60-20), `buzz()` (Android vibrate, held back until
+  the page has been tapped as Chrome requires) and `haptic()` for non-tap
+  feedback (vibrate on Android; on a touch device without it, one persistent
+  hidden label is clicked from script, which ticks only on iOS ≤ 26.4).
+- **`styles.css` → "haptics"**: the label covers its host (`inset: 0`,
+  `-2px` on the bordered check-circles and the avatar).
+  `:where(:has(> .haptic)) { position: relative }` makes hosts containing
+  blocks at zero specificity, so the fixed launcher keeps `position: fixed`.
+  `:disabled > .haptic` is hidden. `.task-card` and the ☰ handle are
+  positioned so they sit above their container's label. The switch is
+  hidden with `visibility`, never `display: none`, because a visible switch
+  claims any touch that starts on it and kills the scroll. It is also never
+  restyled, since stripping its native look is reported to silence the
+  tick. That is why the three `.panel-row input:not([type='color'])` rules
+  became `.panel-row > input…`: they set border/background and would have
+  reached the switches inside the panels' Save/✕ buttons. Every input they
+  styled before is a direct child, so nothing else changed.
+
+## Where it ticks
+
+| Interaction | Kind (Android) |
+|---|---|
+| Checking off a task: calendar card, phone list, daily bar, task modal header, checklist items in notes | heavy (un-checking: light) |
+| Picking a new day on the calendar (re-tapping the selected day is silent: its label isn't rendered) | light |
+| Opening a task from the phone list (the row's text and chip) | light |
+| Reorder drag: pickup, each row passed, drop | light / selection / light (not felt on iOS 26.5+) |
+| Every other button in the task app: topbar, month nav, sync menu + panel, settings menu + all panels, task modal (category menu, mini calendar, actions), sticky pad and launcher, tour, conflicts | light |
+| Deletes: category/daily ✕, task Delete, sticky-note trash | warning |
+
+Not covered: colour pickers and text fields (inputs can't host a label), the
+modal backdrops, and the ☰ handle itself (a tap on it does nothing, and a
+drag on it can't tick on current iOS). **Streak Notes (`notes/`) is not
+done.** It is a separate bundle. `haptics.js` + `Haptic.jsx` + the CSS
+block would port as they are.
+
+Behaviour change on desktop: double-clicking a calendar day's empty space
+still creates a task. The check now accepts the cell's own label as the
+target as well as the cell.
+
+## Verification
+
+- Task frontend unit tests: **107 passed** (97 + 10 in `haptics.test.js`:
+  patterns per kind, the unknown-kind fallback, the Chrome activation guard,
+  vibrate-only on Android, the scripted label built once around a switch and
+  kept out of the menus' outside-click handlers, nothing done with a mouse).
+  `npm run build` clean. React's development build renders `switch=""` with
+  no warnings.
+- **142 browser checks, Chromium and WebKit (Playwright 1.49), against the
+  built bundle** with a stub API that logs every write. Desktop 1280×900 and
+  a 390×844 touch phone:
+  - Layout is identical to the pixel with and without the labels, across the
+    calendar, phone list, every settings panel, the sync panel, the task modal
+    in both widths, the category menu, the sticky pad and the tour.
+  - Every enabled button's centre hits its own label.
+  - In a phone row, the text hits the row's label, the circle hits its own,
+    and the handle stays the handle.
+  - Every host fires **exactly once**: check-offs (one PUT, `done: true`), the
+    cyberpunk toggle (one PUT, menu stays open), weekday toggles, checklist
+    ticks.
+  - The switch toggles on a real click, i.e. the label forwarded it.
+  - When the tap unmounts its own button (a menu item opening a panel, a
+    check-off under "Hide done"), the detached label still forwards to its
+    switch.
+  - `keepFocus` still holds: focus stays in the title or the notes line.
+  - Double-click-to-create, desktop and phone drags (one reorder PUT each),
+    outside-click closing, and a disabled button's label being `display:
+    none` all still work.
+  - Android buzz sequences: check-off `[30]`, un-check `[10]`, day `[10]`,
+    re-tapping the selected day `[]`, drag `[10, 5, 5, 10]`.
+- **Not verifiable here: the tick itself.** No iPhone. The mechanism (a real
+  tap on a label forwarding a trusted click to a `switch`) is what the
+  libraries that still work on 26.5+ use. Worth feeling on the phone after
+  the rebuild, especially a check-off with "Hide done" on (the button is gone
+  before the label forwards its click).
+- Not rebuilt into the running `streak_app` stack:
+  `docker compose up -d --build frontend`, then reload the home-screen app.
+
+# 2026-10-01 — Streak Send
+
+Asked for: a third app built like Streak Notes, called Streak Send, launched
+from the task app's menu right under Streak Notes in muted green, and from
+Streak Notes' gear. It is a texting window with nobody else in it. Any file
+can be sent. A single image or a text shows in the chat. Text over 200
+characters becomes a downloadable `.txt`. Any other file shows as
+`name.ext` with a download icon. Everything is stored on the host for 7 days
+by default, and that can be changed. The gear has Launch Streak, Launch
+Streak Notes, Clear history (which deletes everything from the host) and
+Change clear time.
+
+## What was built (`send/`, full write-up in `send/README.md`)
+
+- **Backend** (`send/backend/`): FastAPI over a directory in a new named
+  volume, `streak_send`. It has no database and runs no sync. Each item is
+  `items/<id>/meta.json` plus an optional `blob`, staged in `.tmp/` and
+  renamed into place. Ids start with epoch milliseconds, so directory order is
+  chat order. Retention lives in `settings.json` (7 days by default, 1–365)
+  and is enforced on every list and every 10 minutes. Clear history removes
+  everything except `settings.json`. Uploads are a raw streamed body with a
+  1 GiB cap and a 1 GiB free-disk floor (the volume shares a disk with
+  Postgres). Images are recognised by magic bytes. Every other file is served
+  as an attachment with `nosniff` and `CSP: sandbox`.
+- **Frontend** (`send/frontend/`): a React/Vite app with `base: '/send/'`
+  and the same toolchain versions as notes. Its lockfile is notes' with the
+  name changed. It shows day separators, one timestamp per burst, clickable
+  links, and images sized from client-measured dimensions so the list doesn't
+  jump. Long names wrap rather than truncate, so the extension stays visible.
+  Each upload shows a pending bubble with progress. Files go up one at a time
+  in the order picked. Paste-a-screenshot and drag-and-drop both send. The
+  list polls every 5 s and skips hidden tabs.
+- **Launchers**: the task app's settings menu has `Launch Streak Send`
+  (`#8fbc9c`, plus a cyberpunk-skin override) directly under
+  `Launch Streak notes`, with a `<Haptic />` like its neighbours. The Streak
+  Notes gear menu has the same entry. The intro tour mentions it.
+
+## Wiring
+
+- `frontend/nginx.conf`: `/api/send/` (unbuffered request body,
+  `proxy_max_temp_file_size 0`, HTTP/1.1, `client_max_body_size 1025m`) and
+  `/send/`, mirroring `/notes/`.
+- `docker-compose.yml` and `docker-compose.mirror.yml`: `send-backend` and
+  `send-frontend` services, `frontend` now depends on both, and new volumes
+  `streak_send` / `streak_mirror_send`. The mirror needs them only because
+  nginx won't start with an unresolvable upstream.
+- `frontend/public/sw.js`: `/send` joins `/notes` on the never-touch list,
+  since the worker's scope is `/`.
+- Update-path checklist: no new compose variables, no tracked file a node
+  writes (a named volume, nothing in the checkout), project and volume names
+  unchanged, nothing under `companion/`. A node picks Send up with its next
+  pull + rebuild. Its Send history is local to that node and survives a
+  companion Replace, which only removes `streak_pgdata` and the notebook.
+
+## Found on the way
+
+- **`/notes` (no slash) redirected to `http://<host>/notes/`**, dropping
+  `:3000` on the LAN and turning the Funnel's https into http. nginx builds
+  absolute redirects from its own listen port and scheme. `absolute_redirect
+  off` at server level makes them relative, which fixes `/notes` and the new
+  `/send`.
+- Not fixed, flagged: there is no `client_max_body_size` on `/api/notes/`,
+  so nginx's 1 MB default applies to Streak Notes image uploads, below the
+  store's 12 MB limit. An iPhone photo dropped on a drawing would get a 413
+  from nginx. This follows from nginx's documented default; it was not
+  reproduced against notes here.
+
+## Verification
+
+- Send backend: **39 passed** (`send/docker-compose.test.yml`, real tmp
+  directory). They cover the 200-character boundary (in code points), the
+  long-text file and its name, magic-byte sniffing (a lying `.png`, SVG,
+  HEIC), name sanitising, download headers, inline only for images, size
+  caps both up front and mid-stream with nothing left on disk, the disk-space
+  floor, a clear racing an upload, retention expiry deleting from disk,
+  shortening it, bounds, a damaged settings file, the stale-staging sweep,
+  and Clear history leaving only `settings.json`.
+- Send frontend: **23 passed** (`chat.test.js`). `npm run build` is clean.
+- Unchanged suites: task frontend **107**, notes frontend **117**. Both
+  builds are clean.
+- **End to end on a throwaway stack** (project `sendtest`, 127.0.0.1:3901,
+  no oauth2-proxy, scratch notebook; the live `streak_app` containers were
+  untouched and the stack was removed afterwards with its volumes and images):
+  - A 200 MB upload through nginx came back byte-identical with the right
+    headers, and nginx left no temp files.
+  - 1 GiB + 1 byte got the store's readable 413. 1.1 GB got nginx's 413.
+    Nothing was left staged.
+  - After Clear history, the volume held only `settings.json`.
+  - `/send` and `/notes` now redirect to a relative `/send/` and `/notes/`.
+- **88 Playwright checks, Chromium and WebKit 1.49**, at 1280×900 and a
+  390×844 touch phone:
+  - Menu order and colours in the task app, notes and Send.
+  - Every navigation: task → send → notes → send → task.
+  - Text with a clickable link.
+  - The over-200 hint, and the `.txt` bubble whose download carries the full
+    text.
+  - Shift+Enter on desktop. Return as a newline on the phone.
+  - Picked files landing in order. Images sized from measured dimensions,
+    and drawn from the server with `?inline=1` in a fresh tab. Tapping an
+    image opens it.
+  - Downloads keep their filename.
+  - Paste and drop both send.
+  - A second tab picks up a new item within the poll and stays pinned to the
+    bottom.
+  - The clear-time panel (presets, 0 refused, saved to the server).
+  - Escape and outside click close the menu.
+  - Clear history: cancel keeps everything, accept empties the chat.
+  - No horizontal overflow at 390 px, 16 px inputs on touch, and the menu
+    fits on the phone.
+- Not done: haptics (`<Haptic>`) inside Send, same as Streak Notes.
+- Not rebuilt into the running `streak_app` stack:
+  `docker compose up -d --build frontend` builds and starts the two new
+  containers along with it.
+
+# 2026-10-01 — Reorder haptics capped at 3 Hz
+
+Asked for: taptic feedback when reordering tasks, up to 3 Hz.
+
+- **`haptics.js` → `throttledHaptic(hz)`** returns a `haptic()` that plays at
+  most `hz` ticks a second (gap rounded up to 334 ms, since `setTimeout`
+  truncates). A tick that comes too soon is **held, not dropped**: it plays
+  when the gap is up, and later ones during the wait only replace its kind.
+  So a burst still ends in a tick.
+- **`useDragOrder.js`**: pickup, each row passed and the drop all go through
+  one module-level `throttledHaptic(3)`. It is shared by every list, so a drop
+  in one calendar day and a pickup in the next are capped together.
+  Before, a fast drag past seven rows ticked nine times in a third of a
+  second.
+- Still **not felt on iOS 26.5+**. A drag never produces the real tap that
+  plays the switch tick (see "What the platform allows" in the haptics pass
+  above). It is felt on Android and on iOS 18.0–26.4.
+
+## Verification
+
+- Task frontend unit tests: **111 passed** (107 + 4 in `haptics.test.js`:
+  first tick immediate, an early one held until the gap is up, a burst
+  folded into one tick of the latest kind, a row-per-frame drag for 3 s
+  giving exactly 10 ticks never closer than 1/3 s). `npm run build` clean.
+- Chromium (Playwright 1.49), built bundle, Pixel 7 touch emulation, stub API,
+  `navigator.vibrate` logged with timestamps:
+  - fast drag past 7 rows in 350 ms: `[10, 10]` (pickup, then the held
+    tick 335 ms later), against 9 ticks before;
+  - slow drag, about a row a second: `[10, 5, 5, 5, 10]`, the same as before;
+  - shortest gap 334 ms; both drags committed one reorder PUT each.
+- Not rebuilt into the running `streak_app` stack:
+  `docker compose up -d --build frontend`.

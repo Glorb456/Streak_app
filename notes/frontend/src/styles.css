@@ -112,6 +112,8 @@ button { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .dropdown button:hover { background: rgba(255, 255, 255, 0.08); }
+/* Streak Send's colour, as it is in the task app's menu. */
+.dropdown button.launch-send { color: #8fbc9c; }
 
 .banner {
   padding: 8px 14px;

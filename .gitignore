@@ -11,3 +11,5 @@ notes/notebook/*
 .env.mirror
 mirror-emails.txt
 mirror-notebook/
+# Companion safety copies taken before a role change (machine-local data)
+local-backups/

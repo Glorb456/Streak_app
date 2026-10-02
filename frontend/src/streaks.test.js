@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dayTint } from './streaks.js'
+import { dayTint, streakViewerHidden, streakViewerTasks } from './streaks.js'
 
 const GREEN = 'rgba(76, 175, 80, 0.22)'
 const PALE_RED = 'rgba(229, 115, 115, 0.18)'
@@ -89,5 +89,62 @@ describe('dayTint with weekday schedules', () => {
     // with nothing due, so it stays neutral rather than reading as a win.
     const tasks = [{ id: 1, days_mask: FRI_ONLY }]
     expect(dayTint(TODAY, tasks, done(TODAY, 1), TODAY)).toBeNull()
+  })
+})
+
+describe('streakViewerHidden', () => {
+  it('reads a stored JSON array of uids', () => {
+    expect(streakViewerHidden('["a","b"]')).toEqual(['a', 'b'])
+  })
+
+  it('is empty when the setting is unset', () => {
+    expect(streakViewerHidden(undefined)).toEqual([])
+    expect(streakViewerHidden('')).toEqual([])
+  })
+
+  it('treats junk as nothing hidden rather than throwing', () => {
+    expect(streakViewerHidden('not json')).toEqual([])
+    expect(streakViewerHidden('{"a":1}')).toEqual([])
+    expect(streakViewerHidden('[1, null, "a"]')).toEqual(['a'])
+  })
+})
+
+describe('streakViewerTasks', () => {
+  const TASKS = [
+    { id: 1, uid: 'u1' },
+    { id: 2, uid: 'u2' },
+    { id: 3, uid: 'u3' },
+  ]
+
+  it('keeps every task when nothing is hidden', () => {
+    expect(streakViewerTasks(TASKS, undefined)).toBe(TASKS)
+    expect(streakViewerTasks(TASKS, '[]')).toBe(TASKS)
+  })
+
+  it('drops the hidden tasks by uid', () => {
+    expect(streakViewerTasks(TASKS, '["u2"]').map((t) => t.id)).toEqual([1, 3])
+  })
+
+  it('ignores uids of tasks that no longer exist', () => {
+    expect(streakViewerTasks(TASKS, '["gone"]').map((t) => t.id)).toEqual([1, 2, 3])
+  })
+
+  it('can hide every task', () => {
+    expect(streakViewerTasks(TASKS, '["u1","u2","u3"]')).toEqual([])
+  })
+
+  it('keeps a task that has no uid', () => {
+    const tasks = [{ id: 1 }, { id: 2, uid: 'u2' }]
+    expect(streakViewerTasks(tasks, '["u2"]').map((t) => t.id)).toEqual([1])
+  })
+
+  it('changes the tint to reflect only the viewed tasks', () => {
+    // Task 1 done, task 2 missed: all tasks -> red; viewing only 1 -> green.
+    const tasks = [{ id: 1, uid: 'u1' }, { id: 2, uid: 'u2' }]
+    const comps = done(PAST, 1)
+    expect(dayTint(PAST, tasks, comps, TODAY)).toBe(RED)
+    expect(dayTint(PAST, streakViewerTasks(tasks, '["u2"]'), comps, TODAY)).toBe(GREEN)
+    // And with every task hidden, nothing is due, so nothing is tinted.
+    expect(dayTint(PAST, streakViewerTasks(tasks, '["u1","u2"]'), comps, TODAY)).toBeNull()
   })
 })

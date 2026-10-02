@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { iso, monthWeeks, todayIso, DAY_NAMES, MONTH_NAMES } from '../dates.js'
+import Haptic from './Haptic.jsx'
 import NotesEditor from './NotesEditor.jsx'
 
 // Buttons inside the modal must not let their own mousedown move focus: in the
@@ -127,6 +128,7 @@ function CategorySelect({ categories, value, onChange }) {
           <span className="prop-empty">Empty</span>
         )}
         <span className="prop-caret">▾</span>
+        <Haptic />
       </button>
 
       {open && (
@@ -156,6 +158,7 @@ function CategorySelect({ categories, value, onChange }) {
               >
                 <span className="cat-chip" style={{ background: c.color }}>{c.name}</span>
                 {value === c.id && <span className="prop-menu-check">✓</span>}
+                <Haptic />
               </button>
             ))}
             {!shown.length && (
@@ -171,6 +174,7 @@ function CategorySelect({ categories, value, onChange }) {
             onClick={() => pick(null)}
           >
             Clear category
+            <Haptic />
           </button>
         </div>
       )}
@@ -282,7 +286,9 @@ export default function TaskModal({ modal, categories, onSave, onLive, onDelete,
             onMouseDown={keepFocus}
             onClick={() => { setDone(!done); applyLive({ done: !done }) }}
             aria-label="toggle done"
-          />
+          >
+            <Haptic kind={done ? 'light' : 'heavy'} />
+          </button>
           <input
             className="desc-input"
             placeholder="Untitled"
@@ -334,9 +340,9 @@ export default function TaskModal({ modal, categories, onSave, onLive, onDelete,
 
             <div className="mini-cal">
               <div className="mini-cal-nav">
-                <button onMouseDown={keepFocus} onClick={() => { const d = new Date(calYear, calMonth - 1, 1); setCalYear(d.getFullYear()); setCalMonth(d.getMonth()) }}>‹</button>
+                <button onMouseDown={keepFocus} onClick={() => { const d = new Date(calYear, calMonth - 1, 1); setCalYear(d.getFullYear()); setCalMonth(d.getMonth()) }}>‹<Haptic /></button>
                 <span>{MONTH_NAMES[calMonth]} {calYear}</span>
-                <button onMouseDown={keepFocus} onClick={() => { const d = new Date(calYear, calMonth + 1, 1); setCalYear(d.getFullYear()); setCalMonth(d.getMonth()) }}>›</button>
+                <button onMouseDown={keepFocus} onClick={() => { const d = new Date(calYear, calMonth + 1, 1); setCalYear(d.getFullYear()); setCalMonth(d.getMonth()) }}>›<Haptic /></button>
               </div>
               <div className="mini-cal-grid">
                 {DAY_NAMES.map((d) => <div key={d} className="mini-head">{d[0]}</div>)}
@@ -355,6 +361,7 @@ export default function TaskModal({ modal, categories, onSave, onLive, onDelete,
                       onClick={() => { setDueDate(dIso); applyLive({ due_date: dIso }) }}
                     >
                       {d.getDate()}
+                      <Haptic />
                     </button>
                   )
                 })}
@@ -371,15 +378,16 @@ export default function TaskModal({ modal, categories, onSave, onLive, onDelete,
               onClick={() => { deleting.current = true; onDelete(editing) }}
             >
               Delete
+              <Haptic kind="warning" />
             </button>
           )}
           <span className="spacer" />
           {editing ? (
-            <button className="primary" onMouseDown={keepFocus} onClick={close}>Close</button>
+            <button className="primary" onMouseDown={keepFocus} onClick={close}>Close<Haptic /></button>
           ) : (
             <>
-              <button onMouseDown={keepFocus} onClick={onClose}>Cancel</button>
-              <button className="primary" onMouseDown={keepFocus} onClick={save}>Save</button>
+              <button onMouseDown={keepFocus} onClick={onClose}>Cancel<Haptic /></button>
+              <button className="primary" onMouseDown={keepFocus} onClick={save}>Save<Haptic /></button>
             </>
           )}
         </div>

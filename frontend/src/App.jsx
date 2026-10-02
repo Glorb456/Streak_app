@@ -4,6 +4,7 @@ import { failoverOnError, rememberFailover } from './failover.js'
 import { servedFromCache } from './shellcache.js'
 import { iso, monthWeeks, todayIso, MONTH_NAMES } from './dates.js'
 import { applyVisibleOrder, firstTaskIdOn, orderTasks, tasksOn } from './tasks.js'
+import { STREAK_VIEWER_KEY, streakViewerTasks } from './streaks.js'
 import DailyBar from './components/DailyBar.jsx'
 import Calendar from './components/Calendar.jsx'
 import TaskModal from './components/TaskModal.jsx'
@@ -13,6 +14,7 @@ import SyncMenu from './components/SyncMenu.jsx'
 import StickyNotes from './components/StickyNotes.jsx'
 import ConflictsModal from './components/ConflictsModal.jsx'
 import Onboarding, { needsOnboarding, markOnboarded } from './components/Onboarding.jsx'
+import Haptic from './components/Haptic.jsx'
 
 export default function App() {
   const now = new Date()
@@ -203,6 +205,15 @@ export default function App() {
   // so the user's background color only applies to the default look.
   const bg = cyberpunk ? '#0a0a0f' : settings.background_color || '#191919'
 
+  // Streak Viewer: the daily tasks allowed to tint the calendar. Only the
+  // calendar gets the filtered list; the daily bar and the streak count still
+  // see every task.
+  const streakViewerValue = settings[STREAK_VIEWER_KEY]
+  const tintTasks = useMemo(
+    () => streakViewerTasks(dailyTasks, streakViewerValue),
+    [dailyTasks, streakViewerValue]
+  )
+
   const hideDone = settings.hide_completed === '1'
   const editingId = modal?.mode === 'edit' ? modal.task.id : null
   // Filtered once here so the calendar and the mobile day list stay in step,
@@ -287,6 +298,7 @@ export default function App() {
             title={hideDone ? 'Showing only unfinished tasks' : 'Hide completed tasks'}
           >
             {hideDone ? '☑' : '☐'} <span className="label">Hide done</span>
+            <Haptic />
           </button>
           {syncInfo?.conflicts > 0 && (
             <button
@@ -295,6 +307,7 @@ export default function App() {
               title="Two devices edited the same thing while apart — review"
             >
               ⚠ <span className="label">{syncInfo.conflicts}</span>
+              <Haptic />
             </button>
           )}
         </div>
@@ -307,9 +320,9 @@ export default function App() {
             <span className="month-short">{MONTH_NAMES[month].slice(0, 3)}</span>
             {' '}{year}
           </span>
-          <button onClick={() => shiftMonth(-1)}>‹</button>
-          <button onClick={goToday}>Today</button>
-          <button onClick={() => shiftMonth(1)}>›</button>
+          <button onClick={() => shiftMonth(-1)}>‹<Haptic /></button>
+          <button onClick={goToday}>Today<Haptic /></button>
+          <button onClick={() => shiftMonth(1)}>›<Haptic /></button>
         </div>
         <SettingsMenu
           categories={categories}
@@ -334,7 +347,7 @@ export default function App() {
         month={month}
         tasks={visibleTasks}
         categories={categories}
-        dailyTasks={dailyTasks}
+        dailyTasks={tintTasks}
         completions={completions}
         selectedDay={selectedDay}
         firstTodayId={firstTodayId}

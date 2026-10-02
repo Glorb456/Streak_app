@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { iso, todayIso, DAY_NAMES } from '../dates.js'
 import { dayTint } from '../streaks.js'
 import { useDragOrder } from '../useDragOrder.js'
+import Haptic from './Haptic.jsx'
 import NoteIcon, { hasNotes } from './NoteIcon.jsx'
 
 // Phone-width viewports collapse task cards into colored dots.
@@ -53,7 +54,9 @@ function DayCards({ dayIso, tasks, catById, firstTodayId, onToggleTask, onEditTa
           className="check-circle small"
           onClick={(e) => { e.stopPropagation(); onToggleTask(t) }}
           aria-label="toggle done"
-        />
+        >
+          <Haptic kind={t.done ? 'light' : 'heavy'} />
+        </button>
         <div className="task-body">
           <span className="task-desc">
             {t.description || '(untitled)'}
@@ -109,9 +112,17 @@ export default function Calendar({
                   style={tint ? { background: tint } : {}}
                   onClick={() => onSelectDay(dIso)}
                   onDoubleClick={(e) => {
-                    if (e.target === e.currentTarget) onNewTask(dIso)
+                    // The cell's haptic label covers its empty space, so a
+                    // double-click there lands on the label, not the cell.
+                    const own = e.target === e.currentTarget ||
+                      (e.target.parentNode === e.currentTarget && e.target.classList.contains('haptic'))
+                    if (own) onNewTask(dIso)
                   }}
                 >
+                  {/* Ticks for picking a new day only: tapping the day that
+                      is already selected changes nothing. First child, so
+                      the cards (positioned in styles.css) stay above it. */}
+                  {dIso !== selectedDay && <Haptic />}
                   <div className={`day-num ${isToday ? 'today' : ''}`}>{d.getDate()}</div>
                   {compact ? (
                     dayTasks.length > 0 && (

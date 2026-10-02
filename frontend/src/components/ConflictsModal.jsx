@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { api } from '../api.js'
+import Haptic from './Haptic.jsx'
 
 // Bare-bones sync-conflict resolver. A conflict means two nodes edited the
 // same thing while apart; the newer version already won and the app kept
@@ -49,7 +50,7 @@ export default function ConflictsModal({ onClose, onChanged }) {
       <div className="conflicts-modal" onClick={(e) => e.stopPropagation()}>
         <div className="conflicts-head">
           <span>Sync conflicts</span>
-          <button onClick={onClose}>✕</button>
+          <button onClick={onClose}>✕<Haptic /></button>
         </div>
         {conflicts === null && <div className="conflicts-empty">Loading…</div>}
         {conflicts !== null && conflicts.length === 0 && (
@@ -72,8 +73,8 @@ export default function ConflictsModal({ onClose, onChanged }) {
               </div>
             </div>
             <div className="conflict-actions">
-              <button onClick={() => settle(c.id, false)}>Keep</button>
-              <button onClick={() => settle(c.id, true)}>Restore other</button>
+              <button onClick={() => settle(c.id, false)}>Keep<Haptic /></button>
+              <button onClick={() => settle(c.id, true)}>Restore other<Haptic /></button>
             </div>
           </div>
         ))}

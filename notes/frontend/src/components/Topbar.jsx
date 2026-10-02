@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
 
-// Both apps are served from one origin behind one oauth2-proxy session, so
-// moving between them is a plain navigation — no second login, no token to
+// All three apps are served from one origin behind one oauth2-proxy session,
+// so moving between them is a plain navigation — no second login, no token to
 // hand over.
 const STREAK_URL = '/'
+const SEND_URL = '/send/'
 
 export default function Topbar({ title, sidebarOpen, onToggleSidebar, saving }) {
   const [open, setOpen] = useState(false)
@@ -44,6 +45,9 @@ export default function Topbar({ title, sidebarOpen, onToggleSidebar, saving }) 
             <div className="dropdown">
               <button type="button" onClick={() => { window.location.href = STREAK_URL }}>
                 Launch Streak
+              </button>
+              <button type="button" className="launch-send" onClick={() => { window.location.href = SEND_URL }}>
+                Launch Streak Send
               </button>
             </div>
           )}

@@ -53,11 +53,16 @@ services:
     build: ./frontend
     restart: unless-stopped
     ports:
-      - "3000:80"
+      # Unset, FRONTEND_PUBLISH is "3000": every interface — the LAN path,
+      # unauthenticated on purpose. A standalone companion node sets
+      # 127.0.0.1:3000 in its .env, so only that machine can open the app.
+      - "${FRONTEND_PUBLISH:-3000}:80"
     depends_on:
       - backend
       - notes-backend
       - notes-frontend
+      - send-backend
+      - send-frontend
 
   # Streak Notes: a second, independent app reached through the same nginx (and
   # therefore the same oauth2-proxy session) at /notes/. It shares nothing with
@@ -86,13 +91,46 @@ services:
     depends_on:
       - notes-backend
 
+  # Streak Send: a third app on the same origin, at /send/ — a chat with nobody
+  # else in it, for moving text and files between devices. Its own API and its
+  # own storage. Nothing it holds is synced to other nodes or put in the buddy
+  # snapshots: it lives only on the machine it was sent to, every item expires
+  # after the retention period (7 days unless changed in the app), and Clear
+  # history deletes the only copy.
+  send-backend:
+    build: ./send/backend
+    restart: unless-stopped
+    volumes:
+      # A named volume, not a bind mount like the notebook: these are
+      # short-lived files that expire on their own rather than documents to
+      # browse, and a volume needs nothing from the host — no directory in
+      # the checkout to gitignore, no uid to match.
+      - streak_send:/data
+
+  send-frontend:
+    build: ./send/frontend
+    restart: unless-stopped
+    depends_on:
+      - send-backend
+
   # Public path only: Tailscale Funnel -> here -> frontend. Funnel is anonymous,
   # so this is what restricts access to a single Google account. The LAN path
   # (frontend :3000 above) bypasses it and stays unauthenticated on purpose.
   oauth2-proxy:
     image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.3
     restart: unless-stopped
-    env_file: .env.oauth
+    # Optional so a node with no Google login configured can still bring the
+    # rest of the stack up: a missing env file is otherwise a hard error for
+    # the whole `compose up`, not just for this service.
+    env_file:
+      - path: .env.oauth
+        required: false
+    # 0 = don't run the proxy at all. The companion writes that for a
+    # standalone node (no Funnel, no Google login) and for any node that has
+    # no .env.oauth yet, where the proxy could only crash-loop — and Docker
+    # would create authenticated-emails.txt below as a root-owned directory.
+    deploy:
+      replicas: ${OAUTH_PROXY_REPLICAS:-1}
     command:
       - --provider=google
       - --http-address=0.0.0.0:4180
@@ -110,6 +148,15 @@ services:
       - --cookie-refresh=0
       - --reverse-proxy=true
       - --skip-provider-button=true
+      # One CSRF cookie per login attempt instead of one shared name. With
+      # skip-provider-button, *every* unauthenticated non-API request starts a
+      # login and sets that cookie, so with a single name any stray request
+      # made while the user is on Google's pages overwrites the cookie their
+      # callback needs, and /oauth2/callback answers 403 "CSRF token mismatch".
+      # The limit keeps stragglers from growing the Cookie header (~200 bytes
+      # each, 15-minute expiry).
+      - --cookie-csrf-per-request=true
+      - --cookie-csrf-per-request-limit=10
       # 401 instead of a redirect to Google, so the 5s poll in App.jsx doesn't
       # try to JSON.parse a Google login page when the session expires.
       - --api-route=^/api
@@ -119,6 +166,12 @@ services:
       - --skip-auth-route=^/manifest\.webmanifest$
       - --skip-auth-route=^/icons/
       - --skip-auth-route=^/(favicon\.ico|apple-touch-icon\.png)$
+      # The service worker script. The browser re-fetches it to check for an
+      # update after every navigation — including the logged-out one that has
+      # just been redirected to Google — and behind auth that fetch started a
+      # second login ~2 s into the first and replaced its CSRF cookie, so the
+      # phone's login could never complete. Static code, same for everyone.
+      - --skip-auth-route=^/sw\.js$
       # Machine-to-machine sync: a syncing node holds no Google cookie, so
       # these are skipped here and enforce the pre-shared X-Sync-Token
       # themselves (403 when sync is not configured). Only the /peer/ and
@@ -137,3 +190,4 @@ services:
 volumes:
   streak_pgdata:
   streak_blobs:
+  streak_send:

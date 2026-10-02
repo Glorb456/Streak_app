@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import { throttledHaptic } from './haptics.js'
 import { moveItem } from './tasks.js'
 
 // Movement before a press counts as a drag. Under this the press is left
@@ -8,6 +9,10 @@ const THRESHOLD = 5
 
 // How long after a real drag a click is still treated as its tail end.
 const CLICK_GRACE_MS = 300
+
+// Every reorder tick, at most 3 a second. One clock for every list, so a drop
+// in one day and a pickup in the next are capped together too.
+const tick = throttledHaptic(3)
 
 /**
  * Drag-to-reorder for one vertical list.
@@ -26,6 +31,11 @@ const CLICK_GRACE_MS = 300
  * The transforms are cleared and the new order committed in the same pointerup
  * handler; React 18 flushes that state update before the next paint, so the
  * rows never flash back through their old order.
+ *
+ * Haptics: a tick on pickup, on every row passed, and on drop, capped at 3 Hz
+ * so a fast drag past many rows doesn't turn into a buzz. A drag is not a
+ * tap, so this goes through haptic() rather than <Haptic /> — felt on Android
+ * and on iOS up to 26.4, silent on 26.5+ (see haptics.js).
  *
  * @param ids       the list's ids, in the order currently rendered
  * @param onCommit  called with the new id order, only when it actually changed
@@ -90,6 +100,7 @@ export function useDragOrder(ids, onCommit, onActive) {
       id, from, rects, gap,
       ids: [...ids],
       order: [...ids],
+      to: from,
       startY: e.clientY,
       pointerId: e.pointerId,
       node: e.currentTarget,
@@ -109,6 +120,7 @@ export function useDragOrder(ids, onCommit, onActive) {
       d.node.setPointerCapture?.(d.pointerId)
       setDraggingId(d.id)
       onActive?.(true)
+      tick('light')
     }
 
     const self = d.rects.get(d.id)
@@ -124,6 +136,10 @@ export function useDragOrder(ids, onCommit, onActive) {
       if (r.top + r.height / 2 < center) to++
     }
 
+    if (to !== d.to) {
+      d.to = to
+      tick('selection')
+    }
     d.order = moveItem(d.ids, d.from, to)
 
     // Re-lay the frozen boxes out in preview order and offset each row to the
@@ -146,6 +162,7 @@ export function useDragOrder(ids, onCommit, onActive) {
     if (!d) return
     const changed = d.active && d.order.some((id, i) => id !== d.ids[i])
     finish(d)
+    if (d.active) tick('light')
     if (changed) onCommit(d.order)
   }
 

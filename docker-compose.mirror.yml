@@ -57,6 +57,8 @@ services:
       - backend
       - notes-backend
       - notes-frontend
+      - send-backend
+      - send-frontend
 
   notes-backend:
     build: ./notes/backend
@@ -74,6 +76,21 @@ services:
     restart: unless-stopped
     depends_on:
       - notes-backend
+
+  # Streak Send. Required here because the shared nginx config routes to it,
+  # but nothing is mirrored into it: Send never syncs, so this starts empty and
+  # holds only what the owner sends while failed over to this mirror.
+  send-backend:
+    build: ./send/backend
+    restart: unless-stopped
+    volumes:
+      - streak_mirror_send:/data
+
+  send-frontend:
+    build: ./send/frontend
+    restart: unless-stopped
+    depends_on:
+      - send-backend
 
   # The OWNER'S auth in front of the mirror: their OAuth client, their email
   # allowlist. The buddy's own Google account is simply not on the list.
@@ -96,10 +113,15 @@ services:
       - --cookie-refresh=0
       - --reverse-proxy=true
       - --skip-provider-button=true
+      # Same as docker-compose.yml: per-attempt CSRF cookies, and sw.js outside
+      # auth, so the service worker's update check can't break a login.
+      - --cookie-csrf-per-request=true
+      - --cookie-csrf-per-request-limit=10
       - --api-route=^/api
       - --skip-auth-route=^/manifest\.webmanifest$
       - --skip-auth-route=^/icons/
       - --skip-auth-route=^/(favicon\.ico|apple-touch-icon\.png)$
+      - --skip-auth-route=^/sw\.js$
       - --skip-auth-route=^/api/sync/peer/
       - --skip-auth-route=^/api/notes/sync/
     volumes:
@@ -111,3 +133,4 @@ services:
 
 volumes:
   streak_mirror_pgdata:
+  streak_mirror_send:

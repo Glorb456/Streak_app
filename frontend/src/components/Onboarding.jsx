@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import Haptic from './Haptic.jsx'
 
 // First-run tour: a short card deck pointing at where everything lives.
 // Shown once per browser (localStorage, so it never blocks a shared account
@@ -33,7 +34,7 @@ const STEPS = [
   {
     icon: '⚙️',
     title: 'Everything else',
-    body: 'The emoji button (top right) opens settings: categories, daily tasks, colors, the cyberpunk skin, and backups. The yellow “Quick notes” bar — bottom-right on a desktop, under today’s tasks on a phone — is your sticky notes, and “Launch Streak notes” opens the full notes app.',
+    body: 'The emoji button (top right) opens settings: categories, daily tasks, colors, the cyberpunk skin, and backups. The yellow “Quick notes” bar — bottom-right on a desktop, under today’s tasks on a phone — is your sticky notes, “Launch Streak notes” opens the full notes app, and “Launch Streak Send” opens a private chat for moving text and files between your devices.',
   },
 ]
 
@@ -54,10 +55,10 @@ export default function Onboarding({ onDone }) {
           ))}
         </div>
         <div className="tour-actions">
-          <button className="tour-skip" onClick={onDone}>Skip</button>
+          <button className="tour-skip" onClick={onDone}>Skip<Haptic /></button>
           <span className="spacer" />
           {step > 0 && (
-            <button onClick={() => setStep(step - 1)}>Back</button>
+            <button onClick={() => setStep(step - 1)}>Back<Haptic /></button>
           )}
           <button
             className="primary"
@@ -65,6 +66,7 @@ export default function Onboarding({ onDone }) {
             onClick={() => (last ? onDone() : setStep(step + 1))}
           >
             {last ? 'Get started' : 'Next'}
+            <Haptic />
           </button>
         </div>
       </div>

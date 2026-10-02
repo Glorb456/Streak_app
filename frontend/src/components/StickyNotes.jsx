@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { notesApi } from '../api.js'
+import Haptic from './Haptic.jsx'
 import NotesEditor from './NotesEditor.jsx'
 
 // A sticky-note pad, in the shape of the pre-iOS 7 Notes app: leather bar,
@@ -313,6 +314,7 @@ export default function StickyNotes() {
             {view === 'note' ? (
               <button type="button" className="sticky-btn back" onClick={backToList}>
                 Notes
+                <Haptic />
               </button>
             ) : (
               <span className="sticky-btn-space" />
@@ -326,6 +328,7 @@ export default function StickyNotes() {
               disabled={busy}
             >
               +
+              <Haptic />
             </button>
           </div>
 
@@ -375,6 +378,7 @@ export default function StickyNotes() {
                   onClick={() => toggleRef.current?.()}
                 >
                   <ChecklistIcon />
+                  <Haptic />
                 </button>
                 <button
                   type="button"
@@ -384,6 +388,7 @@ export default function StickyNotes() {
                   onClick={removeNote}
                 >
                   <TrashIcon />
+                  <Haptic kind="warning" />
                 </button>
               </div>
             </>
@@ -397,6 +402,7 @@ export default function StickyNotes() {
                   <button key={n.id} type="button" className="sticky-row" onClick={() => openNote(n)}>
                     <span className="sticky-row-title">{n.title}</span>
                     <span className="sticky-row-when">{s.short}</span>
+                    <Haptic />
                   </button>
                 )
               })}
@@ -423,6 +429,7 @@ export default function StickyNotes() {
         <img src="/icons/sticky_note_icon.png" alt="" draggable="false" />
         <span className="sticky-launch-label">Quick notes</span>
         <span className="sticky-launch-plus" aria-hidden="true">+</span>
+        <Haptic />
       </button>
     </>
   )

@@ -21,3 +21,31 @@ export function dayTint(dayIso, dailyTasks, completions, today) {
   if (missed <= 2 / 3) return 'rgba(211, 47, 47, 0.30)'
   return 'rgba(150, 10, 10, 0.45)'
 }
+
+// Streak Viewer: which daily tasks tint the calendar. Stored as the tasks it
+// *hides*, so a daily task added later counts by default, and an unset or
+// unreadable setting leaves every task counting — the behaviour from before
+// the setting existed. Tasks are named by uid, not id: settings sync to other
+// nodes, where the same task carries a different serial id.
+//
+// This only filters the calendar tint. The streak count and the daily bar
+// still use every task.
+export const STREAK_VIEWER_KEY = 'streak_viewer_hidden'
+
+// The stored JSON array, reduced to its strings; anything else reads as [].
+export function streakViewerHidden(value) {
+  try {
+    const list = JSON.parse(value || '[]')
+    return Array.isArray(list) ? list.filter((u) => typeof u === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+// The daily tasks that feed dayTint. A task without a uid (a backend that
+// predates the field) always counts, since the setting can't name it.
+export function streakViewerTasks(dailyTasks, value) {
+  const hidden = new Set(streakViewerHidden(value))
+  if (hidden.size === 0) return dailyTasks
+  return dailyTasks.filter((dt) => !dt.uid || !hidden.has(dt.uid))
+}
