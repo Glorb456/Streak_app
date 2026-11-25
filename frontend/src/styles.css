@@ -836,10 +836,14 @@ body {
      the whole layout viewport there and in a normal browser tab alike.
      Bottom padding: just the home-indicator inset where there is one (the
      buttons sit on top of it, as a native tab bar does), 10px where there
-     isn't. */
+     isn't.
+     iOS 26's installed app also makes inset:0 itself a status bar short:
+     viewportfix.js measures that shortfall into --vp-deficit (0px everywhere
+     else) and the bottom edge is pushed down by it. */
   .app {
     position: fixed;
     inset: 0;
+    bottom: calc(-1 * var(--vp-deficit, 0px));
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -1138,8 +1142,8 @@ body {
     left: calc(12px + env(safe-area-inset-left));
     right: calc(12px + env(safe-area-inset-right));
     top: calc(12px + env(safe-area-inset-top));
-    /* Matches .app's bottom padding in the phone block above. */
-    bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--dock-h) + 8px);
+    /* Matches .app's bottom padding and bottom edge in the phone block. */
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--dock-h) + 8px - var(--vp-deficit, 0px));
   }
 }
 
@@ -1864,3 +1868,10 @@ body {
 .cyberpunk .tour-card { background: var(--cp-panel); border-color: var(--cp-red-dim); border-radius: 0; box-shadow: 0 12px 44px rgba(0, 0, 0, 0.8), var(--cp-glow); }
 .cyberpunk .tour-dot.on { background: var(--cp-red); }
 .cyberpunk .tour-actions .primary { background: var(--cp-red); border-color: var(--cp-red); }
+
+/* Full-screen overlays reach the real bottom of the screen too in iOS 26's
+   installed app (see viewportfix.js); --vp-deficit is 0px everywhere else.
+   Last in the file so it wins over each overlay's own inset:0. */
+.modal-backdrop,
+.conflicts-overlay,
+.tour-backdrop { bottom: calc(-1 * var(--vp-deficit, 0px)); }

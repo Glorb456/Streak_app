@@ -1875,3 +1875,48 @@ that Quick notes and Send line up with the bottom of the screen.
 - **Not verified on a device.** Neither browser emulates iOS standalone mode
   or safe-area insets, so the bug and the fix only show on a real phone's
   home-screen app.
+
+# 2026-11-25 — iOS 26 installed app: reach the real bottom of the screen
+
+Follow-up to the previous entry. A screenshot from a Dynamic Island iPhone
+(393×852 pt) running the installed app showed the layout still ending 59 pt
+above the bottom, with the page background visible as a strip below the
+dock. That 59 pt is exactly the status bar. The page starts at the top of the
+screen, but iOS 26 gives it a viewport a status bar short, and
+`position: fixed; inset: 0` stops there just as `100dvh` did. WebKit and
+Apple forum reports describe similar iOS 26 bottom gaps
+(bugs.webkit.org/show_bug.cgi?id=297779, developer.apple.com/forums/thread/800125),
+but none describes this exact case or a confirmed fix.
+
+- **`viewportfix.js`** (5 tests): only when `navigator.standalone` is true,
+  which only iOS Safari defines, it compares the screen height (the long or
+  short side of `screen`, by orientation) with
+  `document.documentElement.clientHeight`. It writes the difference to
+  `--vp-deficit` on `<html>`, ignoring values outside 1–120 px. It is
+  installed in `main.jsx` before the first render and re-measured on resize
+  and rotation. In a Safari tab, on Android, on desktop, and on an iOS
+  without the bug it is 0 or unset.
+- **CSS**:
+  - The phone `.app` gets `bottom: calc(-1 * var(--vp-deficit, 0px))`, so the
+    dock lands on the real home-indicator inset.
+  - `.dock-panel`'s bottom subtracts the deficit, so the panels still stop
+    8 px above the dock.
+  - `.modal-backdrop`, `.conflicts-overlay` and `.tour-backdrop` reach the
+    real bottom too. That rule is last in the file so it wins over their own
+    `inset: 0`.
+
+## Verification
+
+- 153 unit tests, clean build.
+- 14 new Playwright checks simulate the bug in Chromium and WebKit: a 393×793
+  viewport that reports an 852 pt screen, with `navigator.standalone` true.
+  - The deficit is measured as 59px.
+  - `.app` ends at 852 and the dock at 842, and the page doesn't scroll.
+  - The Send panel stops 8 px above the moved dock.
+  - The modal backdrop reaches 852.
+  - The same viewport without standalone is left untouched.
+- All 112 earlier checks still pass (126 total).
+- The real-device question this simulation can't answer: whether iOS paints
+  content and takes taps in the strip below its own short viewport. The
+  page background already paints there, which suggests yes. Needs
+  confirming on the phone.
