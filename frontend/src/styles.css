@@ -828,14 +828,23 @@ body {
      left, and the dock (Quick notes | Streak Send) pinned under it at the
      bottom. Desktop keeps the ordinary scrolling page. */
   html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  /* Pinned to the viewport's edges rather than sized in vh/dvh. In an
+     installed home-screen app (standalone, viewport-fit=cover, translucent
+     status bar) iOS reports 100vh/100dvh a status bar short of the real
+     screen. That is ~47-62px on notch and Dynamic Island iPhones, and it left
+     the dock floating above the bottom with dead space under it. inset:0 is
+     the whole layout viewport there and in a normal browser tab alike.
+     Bottom padding: just the home-indicator inset where there is one (the
+     buttons sit on top of it, as a native tab bar does), 10px where there
+     isn't. */
   .app {
-    height: 100vh;
-    height: 100dvh;
+    position: fixed;
+    inset: 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
   }
   .app > * { flex: none; }
   .app > .day-list-slot {
@@ -1129,7 +1138,8 @@ body {
     left: calc(12px + env(safe-area-inset-left));
     right: calc(12px + env(safe-area-inset-right));
     top: calc(12px + env(safe-area-inset-top));
-    bottom: calc(10px + env(safe-area-inset-bottom) + var(--dock-h) + 8px);
+    /* Matches .app's bottom padding in the phone block above. */
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--dock-h) + 8px);
   }
 }
 

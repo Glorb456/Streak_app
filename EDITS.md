@@ -1847,3 +1847,31 @@ the notes over the pickers as before.
 - 6 Playwright checks (Chromium + WebKit): at 1280 and 900 px both pickers
   stay visible with the notes focused and typed in. At 390 px they still hide.
   All 70 earlier checks still pass, and the build is clean.
+
+# 2026-11-25 — Phone layout fills the whole screen on newer iPhones
+
+Asked for: on newer iPhones the screen is bigger. Make the task list taller so
+that Quick notes and Send line up with the bottom of the screen.
+
+- **Cause:** the one-screen phone layout was sized `height: 100dvh`. In an
+  installed home-screen app (standalone, `viewport-fit=cover`, translucent
+  status bar), iOS reports 100vh/100dvh a status bar short of the real
+  screen. On notch and Dynamic Island iPhones that is ~47–62 px, so `.app`
+  stopped short and the dock floated above the bottom with empty space below
+  it.
+- **Fix:** on phones `.app` is now `position: fixed; inset: 0`, which covers
+  the whole layout viewport both in standalone and in a browser tab. The task
+  list's slot takes all of the extra height.
+- **Bottom padding** changed from `10px + safe-area-inset-bottom` to
+  `max(10px, safe-area-inset-bottom)`. The dock now sits right on top of the
+  home indicator, as a native tab bar does, instead of 10 px above it. The
+  dock panels' bottom offset (`.dock-panel`) follows suit.
+
+## Verification
+
+- 148 unit tests, clean build. 112 Playwright checks (Chromium + WebKit),
+  including the phone set re-run at 430×932 (Pro Max size): `scrollHeight` is
+  932, the dock sits 10 px from the bottom, and the halves are 195/195.
+- **Not verified on a device.** Neither browser emulates iOS standalone mode
+  or safe-area insets, so the bug and the fix only show on a real phone's
+  home-screen app.
