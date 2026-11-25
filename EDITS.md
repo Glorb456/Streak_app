@@ -1920,3 +1920,35 @@ but none describes this exact case or a confirmed fix.
   content and takes taps in the strip below its own short viewport. The
   page background already paints there, which suggests yes. Needs
   confirming on the phone.
+
+# 2026-11-25 — iOS 26 bottom gap, take three: make the document screen-tall
+
+The previous attempt failed on the phone. The layout did extend 59 pt
+further, but iOS cut it off at the same line and painted the page colour
+over everything below it. The dock was half hidden. It's reverted:
+`viewportfix.js` and `--vp-deficit` are gone.
+
+- **Actual mechanism** (WebKit bug 301108): with the translucent status bar,
+  iOS 26 gives an installed web app a viewport one status bar short, and it
+  does so **only while the document is shorter than the screen**. WebKit
+  doesn't paint fixed content past that edge, so no taller or offset fixed
+  box can fix it. A document at least screen-tall gets the full viewport, and
+  then the fixed layout reaches the bottom on its own.
+- **Fix:** at the top of `styles.css`,
+  `@media (display-mode: standalone) { html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); } }`.
+  This is the same rule frappe-ui#1284, dizey#155 and splitkick#63 shipped for
+  the same bug. The `min()` cap keeps the page from growing past the screen
+  where the viewport was never short. The phone block's `html, body` lost
+  `overflow: hidden`: `.app` is fixed, so nothing in flow can scroll, and the
+  document's own height is what iOS judges.
+
+## Verification
+
+- 148 unit tests, clean build.
+- 116 Playwright checks. The new ones confirm that the standalone rule ships
+  in the bundle. They also apply the rule's body with a fake 59 px inset to a
+  viewport that isn't short: `html` stays at 852, nothing scrolls, and the
+  dock sits 10 px from the bottom.
+- Neither browser can reproduce the short viewport (nor emulate
+  `display-mode: standalone` in Playwright 1.49's Chromium), so whether the
+  gap is gone can only be seen on the phone.

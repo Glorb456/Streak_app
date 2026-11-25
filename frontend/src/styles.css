@@ -4,6 +4,20 @@
    through iOS rubber-band overscroll in the installed home-screen app. */
 html, body { background: #191919; }
 
+/* iOS 26 (WebKit bug 301108): an installed home-screen app with the
+   translucent status bar is given a viewport one status bar short of the
+   screen (59pt on a Dynamic Island iPhone) for as long as the document is
+   shorter than the screen. Everything fixed, the phone layout included, is
+   then cut off at that line, and making .app taller doesn't help, because
+   WebKit stops painting fixed content there. A document at least screen-tall
+   gets the full viewport, after which the fixed layout reaches the bottom on
+   its own. The min() cap stops this from making the page one status bar too
+   tall (and scrollable) where the viewport was never short. Same rule as
+   frappe-ui#1284, dizey#155 and splitkick#63. */
+@media (display-mode: standalone) {
+  html { min-height: min(100lvh, calc(100% + env(safe-area-inset-top))); }
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   color: #e8e8e8;
@@ -827,23 +841,20 @@ body {
      at their natural height, the day list's slot taking everything that is
      left, and the dock (Quick notes | Streak Send) pinned under it at the
      bottom. Desktop keeps the ordinary scrolling page. */
-  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
-  /* Pinned to the viewport's edges rather than sized in vh/dvh. In an
-     installed home-screen app (standalone, viewport-fit=cover, translucent
-     status bar) iOS reports 100vh/100dvh a status bar short of the real
-     screen. That is ~47-62px on notch and Dynamic Island iPhones, and it left
-     the dock floating above the bottom with dead space under it. inset:0 is
-     the whole layout viewport there and in a normal browser tab alike.
+  /* No overflow:hidden here: .app is fixed, so nothing is in flow to
+     scroll, and iOS 26 judges "document as tall as the screen" from the
+     document (see the standalone rule at the top of the file). */
+  html, body { height: 100%; overscroll-behavior: none; }
+  /* Pinned to the viewport's edges. In iOS 26's installed app that viewport
+     only reaches the bottom of the screen thanks to the standalone html rule
+     at the top of the file; do not try to fix a gap here by making this
+     taller — WebKit doesn't paint fixed content past the viewport's edge.
      Bottom padding: just the home-indicator inset where there is one (the
      buttons sit on top of it, as a native tab bar does), 10px where there
-     isn't.
-     iOS 26's installed app also makes inset:0 itself a status bar short:
-     viewportfix.js measures that shortfall into --vp-deficit (0px everywhere
-     else) and the bottom edge is pushed down by it. */
+     isn't. */
   .app {
     position: fixed;
     inset: 0;
-    bottom: calc(-1 * var(--vp-deficit, 0px));
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -1142,8 +1153,8 @@ body {
     left: calc(12px + env(safe-area-inset-left));
     right: calc(12px + env(safe-area-inset-right));
     top: calc(12px + env(safe-area-inset-top));
-    /* Matches .app's bottom padding and bottom edge in the phone block. */
-    bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--dock-h) + 8px - var(--vp-deficit, 0px));
+    /* Matches .app's bottom padding in the phone block above. */
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + var(--dock-h) + 8px);
   }
 }
 
@@ -1868,10 +1879,3 @@ body {
 .cyberpunk .tour-card { background: var(--cp-panel); border-color: var(--cp-red-dim); border-radius: 0; box-shadow: 0 12px 44px rgba(0, 0, 0, 0.8), var(--cp-glow); }
 .cyberpunk .tour-dot.on { background: var(--cp-red); }
 .cyberpunk .tour-actions .primary { background: var(--cp-red); border-color: var(--cp-red); }
-
-/* Full-screen overlays reach the real bottom of the screen too in iOS 26's
-   installed app (see viewportfix.js); --vp-deficit is 0px everywhere else.
-   Last in the file so it wins over each overlay's own inset:0. */
-.modal-backdrop,
-.conflicts-overlay,
-.tour-backdrop { bottom: calc(-1 * var(--vp-deficit, 0px)); }
