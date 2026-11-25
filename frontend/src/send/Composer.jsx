@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react'
-import { TEXT_LIMIT, isLongText } from '../chat.js'
+import Haptic from '../components/Haptic.jsx'
+import { TEXT_LIMIT, isLongText } from './chat.js'
 
 const MAX_HEIGHT = 160
 
@@ -17,6 +18,9 @@ export default function Composer({ onSendText, onSendFiles }) {
     const el = area.current
     if (!el) return
     el.style.height = 'auto'
+    // The panel mounts hidden (display:none measures 0), and a 0px height
+    // would stick until the next keystroke. Left at auto, one row shows.
+    if (!el.scrollHeight) return
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`
   }, [text])
 
@@ -48,16 +52,16 @@ export default function Composer({ onSendText, onSendFiles }) {
   }
 
   return (
-    <div className="composer-wrap">
+    <div className="send-composer-wrap">
       {isLongText(text) && (
-        <div className="composer-hint">
+        <div className="send-composer-hint">
           Over {TEXT_LIMIT} characters — this sends as a .txt file
         </div>
       )}
-      <form className="composer" onSubmit={(e) => { e.preventDefault(); submit() }}>
+      <form className="send-composer" onSubmit={(e) => { e.preventDefault(); submit() }}>
         <button
           type="button"
-          className="attach"
+          className="send-attach"
           aria-label="Send a file"
           title="Send a file"
           onClick={() => picker.current?.click()}
@@ -66,6 +70,7 @@ export default function Composer({ onSendText, onSendFiles }) {
             strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
             <path d="M12 5v14M5 12h14" />
           </svg>
+          <Haptic />
         </button>
         <input
           ref={picker}
@@ -89,11 +94,23 @@ export default function Composer({ onSendText, onSendFiles }) {
           onKeyDown={onKeyDown}
           onPaste={onPaste}
         />
-        <button type="submit" className="send-btn" aria-label="Send" disabled={!text.trim()}>
+        {/* type="button" + onClick rather than a submit: a tap lands on the
+            <Haptic> label, and a label's own activation behaviour replaces the
+            button's, so a submit button would tick and send nothing. The
+            mousedown guard keeps the keyboard up on a phone. */}
+        <button
+          type="button"
+          className="send-submit"
+          aria-label="Send"
+          disabled={!text.trim()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={submit}
+        >
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
             strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M12 19V5M6 11l6-6 6 6" />
           </svg>
+          <Haptic />
         </button>
       </form>
     </div>

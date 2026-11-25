@@ -58,7 +58,6 @@ services:
       - notes-backend
       - notes-frontend
       - send-backend
-      - send-frontend
 
   notes-backend:
     build: ./notes/backend
@@ -85,12 +84,6 @@ services:
     restart: unless-stopped
     volumes:
       - streak_mirror_send:/data
-
-  send-frontend:
-    build: ./send/frontend
-    restart: unless-stopped
-    depends_on:
-      - send-backend
 
   # The OWNER'S auth in front of the mirror: their OAuth client, their email
   # allowlist. The buddy's own Google account is simply not on the list.

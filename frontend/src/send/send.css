@@ -1,0 +1,352 @@
+/* Streak Send, as a panel inside the task app. Every class carries a send-
+   prefix: the panel shares a stylesheet with the task app, whose .topbar,
+   .dropdown, .panel-row and friends would otherwise dress it too. Muted green
+   is Send's colour, as violet is Streak Notes'.
+
+   Where it sits: over the page above the dock on a phone (styles.css, the
+   shared .dock-panel rule), and as a LinkedIn-style message window hung above
+   the dock in the bottom-right corner from 641px up (below). */
+
+.send-panel {
+  --send-bg: #1c1c1c;
+  --send-panel-2: #202020;
+  --send-line: #343434;
+  --send-text: #e8e8e8;
+  --send-muted: #8b8b8b;
+  --send-accent: #8fbc9c;
+  --send-bubble: #2e5039;
+  --send-bubble-text: #eef5f0;
+  --send-danger: #e57373;
+
+  position: fixed;
+  z-index: 90;
+  display: none;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--send-line);
+  border-radius: 12px;
+  background: var(--send-bg);
+  color: var(--send-text);
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+}
+/* Kept mounted while closed (so the chat is loaded before it is opened, and
+   a draft or an upload survives closing it); display:none takes it out of
+   hit-testing and the tab order. */
+.send-panel.open { display: flex; }
+
+/* Zero-specificity, so every .send-* rule below still wins on its own. */
+:where(.send-panel) button { font: inherit; color: inherit; }
+
+@media (min-width: 641px) {
+  .send-panel {
+    right: calc(24px + env(safe-area-inset-right));
+    bottom: calc(24px + var(--dock-h) + 10px + env(safe-area-inset-bottom));
+    width: 380px;
+    height: min(600px, calc(100vh - 140px));
+    height: min(600px, calc(100dvh - 140px));
+  }
+}
+
+/* ---------------------------------------------------------- title bar */
+
+.send-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 46px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--send-line);
+  background: var(--send-panel-2);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.send-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--send-accent);
+}
+
+.send-icon-btn {
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.send-icon-btn:hover { background: rgba(255, 255, 255, 0.08); border-color: var(--send-line); }
+
+.send-settings { position: relative; }
+
+.send-menu {
+  position: absolute;
+  right: 0;
+  top: 40px;
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--send-line);
+  border-radius: 8px;
+  background: #232323;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.send-menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 14px;
+  cursor: pointer;
+}
+.send-menu button:hover { background: rgba(255, 255, 255, 0.08); }
+.send-menu button.danger { color: var(--send-danger); }
+.send-menu-value { margin-left: auto; font-size: 12px; color: var(--send-muted); }
+
+.send-menu.retention { width: 260px; gap: 6px; }
+.send-menu-title { font-weight: 600; padding: 6px 10px 0; font-size: 13px; color: #aaa; }
+.send-menu-hint { padding: 0 10px; font-size: 12px; line-height: 1.4; color: var(--send-muted); }
+.send-menu-row { display: flex; align-items: center; gap: 8px; padding: 4px 10px 6px; }
+/* Direct child: the Save button's <Haptic> switch is an input too, and must
+   never be restyled (see .haptic in styles.css). */
+.send-menu-row > input {
+  width: 72px;
+  padding: 5px 8px;
+  border: 1px solid var(--send-line);
+  border-radius: 6px;
+  background: #1a1a1a;
+  color: var(--send-text);
+  font: inherit;
+  font-size: 14px;
+}
+.send-menu-unit { font-size: 13px; color: var(--send-muted); }
+.send-menu .send-menu-save {
+  margin-left: auto;
+  background: var(--send-accent);
+  color: #13261a;
+  font-weight: 600;
+  padding: 5px 14px;
+  font-size: 13px;
+}
+.send-menu .send-menu-save:hover { background: var(--send-accent); filter: brightness(1.08); }
+.send-menu .send-menu-save:disabled { background: #555; color: #999; cursor: not-allowed; }
+
+/* One row, shared evenly, so the four fit across the menu on a phone too. */
+.send-presets { display: flex; gap: 5px; padding: 0 10px; }
+.send-menu .send-presets button {
+  flex: 1;
+  justify-content: center;
+  padding: 4px 0;
+  white-space: nowrap;
+  border: 1px solid var(--send-line);
+  border-radius: 999px;
+  font-size: 12px;
+}
+.send-menu .send-presets button.on {
+  border-color: var(--send-accent);
+  color: var(--send-accent);
+  background: rgba(143, 188, 156, 0.1);
+}
+
+.send-banner {
+  flex: none;
+  padding: 8px 14px;
+  background: #4a2323;
+  color: #ffb4b4;
+  font-size: 13px;
+  border-bottom: 1px solid #6b3030;
+}
+
+/* ------------------------------------------------------------- chat */
+
+.send-chat {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* min-height + flex-end keeps a short conversation sitting just above the
+   composer, the way a messaging app does, while a long one scrolls normally
+   (the scroll container is .send-chat, so nothing here can overflow upwards). */
+.send-chat-inner {
+  min-height: 100%;
+  padding: 10px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.send-retention-note {
+  align-self: center;
+  max-width: 300px;
+  margin: 8px 0 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--send-muted);
+  text-align: center;
+}
+
+.send-day {
+  align-self: center;
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--send-muted);
+}
+
+/* Every message is "sent", so every message sits on the right. */
+.send-msg {
+  align-self: flex-end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 86%;
+}
+.send-msg.pending .send-bubble { opacity: 0.6; }
+
+.send-bubble {
+  border-radius: 18px;
+  background: var(--send-bubble);
+  color: var(--send-bubble-text);
+}
+
+.send-bubble.text {
+  padding: 8px 13px;
+  font-size: 15px;
+  line-height: 1.38;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.send-bubble.text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+.send-bubble.image {
+  display: block;
+  overflow: hidden;
+  background: #262626;
+  line-height: 0;
+  max-width: 100%;
+}
+.send-bubble.image img {
+  display: block;
+  max-width: 100%;
+  max-height: 340px;
+  height: auto;
+}
+
+.send-bubble.file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 9px 9px 15px;
+  font-size: 15px;
+  text-decoration: none;
+}
+.send-bubble.file:hover { filter: brightness(1.08); }
+/* The whole name, wrapped if it must be: a truncated name can hide the very
+   extension that says what the file is. */
+.send-file-name { overflow-wrap: anywhere; line-height: 1.3; }
+.send-dl-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.send-progress {
+  width: 100%;
+  min-width: 60px;
+  height: 3px;
+  margin-top: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.send-progress span { display: block; height: 100%; background: var(--send-accent); transition: width 0.15s; }
+
+.send-msg-time { margin: 3px 6px 8px; font-size: 11px; color: var(--send-muted); }
+
+/* --------------------------------------------------------- composer */
+
+.send-composer-wrap {
+  flex: none;
+  border-top: 1px solid var(--send-line);
+  background: var(--send-panel-2);
+}
+
+.send-composer-hint { padding: 6px 12px 0; font-size: 12px; color: var(--send-muted); text-align: center; }
+
+.send-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.send-composer textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  padding: 8px 14px;
+  border: 1px solid var(--send-line);
+  border-radius: 18px;
+  background: #151515;
+  color: var(--send-text);
+  font: inherit;
+  /* 16px or iOS zooms the whole page in on focus. */
+  font-size: 16px;
+  line-height: 1.25;
+  outline: none;
+}
+.send-composer textarea:focus { border-color: #4a6b55; }
+
+.send-attach, .send-submit {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.send-attach { border: 1px solid var(--send-line); background: transparent; color: var(--send-accent); }
+.send-attach:hover { background: rgba(255, 255, 255, 0.06); }
+.send-submit { border: none; background: var(--send-accent); color: #13261a; }
+.send-submit:disabled { opacity: 0.3; cursor: default; }
+
+.send-drop-overlay {
+  position: absolute;
+  inset: 8px;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--send-accent);
+  border-radius: 12px;
+  background: rgba(28, 28, 28, 0.88);
+  color: var(--send-accent);
+  font-size: 18px;
+  font-weight: 600;
+  z-index: 10;
+  pointer-events: none;
+}
+
+/* Every text input computes to at least 16px on a touch screen, or iOS zooms
+   the viewport the moment it is focused. */
+@media (pointer: coarse), (hover: none) {
+  .send-menu-row > input { font-size: 16px; }
+}

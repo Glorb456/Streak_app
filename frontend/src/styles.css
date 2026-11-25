@@ -813,17 +813,55 @@ body {
 .modal-actions .danger { background: transparent; border-color: #7a2c2c; color: #e57373; }
 
 /* ---------- selected-day task list (mobile only) ---------- */
-.day-list { display: none; }
+.day-list-slot { display: none; }
 
 /* ---------- mobile ---------- */
 @media (max-width: 640px) {
-  .day-list {
-    display: block;
+  /* The page never scrolls on a phone; only the task list does. .app is
+     exactly one screen tall and a flex column: topbar, daily bar and calendar
+     at their natural height, the day list's slot taking everything that is
+     left, and the dock (Quick notes | Streak Send) pinned under it at the
+     bottom. Desktop keeps the ordinary scrolling page. */
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  .app {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+  .app > * { flex: none; }
+  .app > .day-list-slot {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     margin-top: 14px;
+  }
+  .day-list {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
     border: 1px solid #333;
     border-radius: 8px;
     background: rgba(0,0,0,0.25);
     overflow: hidden;
+  }
+  /* Shortened so a partial row peeks out (DayTaskList.jsx, peek.js): the box
+     shrinks to its header plus the scroller's set height, and the few pixels
+     given up sit under the box rather than as blank space inside it. */
+  .day-list.capped { flex: none; }
+  .day-list-header { flex: none; }
+  /* Settings panels can be taller than what is left of the screen, and with
+     no page scroll to reach the bottom of one they scroll themselves. */
+  .dropdown {
+    max-height: calc(100vh - 72px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    max-height: calc(100dvh - 72px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .day-list-header {
     display: flex;
@@ -845,8 +883,10 @@ body {
     cursor: pointer;
   }
   .day-list-items {
-    max-height: 45vh;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .day-list-empty {
     padding: 16px 12px;
@@ -1042,6 +1082,9 @@ body {
    actually used, so the handwriting is authentic there with no webfont to
    fetch — and it degrades to whatever casual face a desktop has. */
 :root {
+  /* Height of the dock's two launchers; the panels above it are placed off
+     it (here for the pad, send.css for Send). */
+  --dock-h: 42px;
   --sticky-hand: 'Noteworthy', 'Marker Felt', 'Bradley Hand', 'Chalkboard SE',
                  'Segoe Print', 'Comic Sans MS', cursive;
   --sticky-line: 28px;
@@ -1051,17 +1094,74 @@ body {
   --sticky-brown: #8a6a41;
 }
 
-/* The launcher. One element in two layouts: an ordinary block here, which the
-   phone gets as a bar under the day list, and a corner-pinned button from
-   641px down the file. Yellow paper rather than chrome, so it reads as the
-   pad's own handle and not as another toolbar button. */
+/* ---------- the dock: Quick notes | Streak Send ----------
+   One element in two layouts (Dock.jsx). On a phone it is the last thing in
+   the one-screen flex column, so it sits at the bottom, split in half; from
+   641px up it is pinned to the bottom-right corner as two buttons sized to
+   their contents. Either way it stays visible while a panel is open. */
+.dock { display: flex; gap: 8px; }
+@media (max-width: 640px) {
+  .dock { margin-top: 10px; }
+  /* A 50% basis rather than 0: from a zero basis the free space is shared out
+     after each button's padding, and the two pad differently. */
+  .dock > button { flex: 1 1 50%; min-width: 0; }
+}
+@media (min-width: 641px) {
+  .dock {
+    position: fixed;
+    z-index: 92;
+    right: calc(24px + env(safe-area-inset-right));
+    bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Where a dock panel goes on a phone: the whole screen above the dock, so the
+   dock is still there to switch panels or close the open one. The pad gets no
+   inline size on a phone (StickyNotes.jsx) for exactly this reason. Wider,
+   the pad is placed by StickyNotes.jsx and Send by send.css. */
+@media (max-width: 640px) {
+  .dock-panel {
+    left: calc(12px + env(safe-area-inset-left));
+    right: calc(12px + env(safe-area-inset-right));
+    top: calc(12px + env(safe-area-inset-top));
+    bottom: calc(10px + env(safe-area-inset-bottom) + var(--dock-h) + 8px);
+  }
+}
+
+/* Streak Send's launcher: its muted green, in the same shape as the yellow
+   one beside it. */
+.send-launch {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: var(--dock-h);
+  padding: 0 14px;
+  border: 1px solid #4a7a58;
+  border-radius: 10px;
+  background: linear-gradient(#3f7150, #2e5039);
+  color: #eef5f0;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  -webkit-user-select: none;
+  user-select: none;
+  transition: filter 0.12s ease;
+}
+.send-launch svg { flex: none; }
+.send-launch-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.send-launch:hover { filter: brightness(1.1); }
+.send-launch.on { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), 0 0 0 2px rgba(143, 188, 156, 0.65); }
+
+/* The Quick notes launcher. Yellow paper rather than chrome, so it reads as
+   the pad's own handle and not as another toolbar button. */
 .sticky-launch {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  margin-top: 12px;
-  padding: 7px 12px;
+  height: var(--dock-h);
+  padding: 0 12px;
   border: 1px solid rgba(120, 104, 58, 0.75);
   border-radius: 10px;
   background: linear-gradient(var(--sticky-paper), #efe6a8);
@@ -1095,22 +1195,6 @@ body {
 }
 .sticky-launch:hover { filter: brightness(1.05); }
 .sticky-launch.on { box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), 0 0 0 2px rgba(138, 106, 65, 0.55); }
-
-/* Everything wider than the phone layout: the same bar, locked to the
-   bottom-right corner. It shrinks to its contents there, and the offsets are
-   generous enough (plus the iOS safe-area insets, which resolve to 0px
-   elsewhere) that it clears the page's own 40px bottom padding rather than
-   sitting on the last row of content. */
-@media (min-width: 641px) {
-  .sticky-launch {
-    position: fixed;
-    z-index: 92;
-    right: calc(24px + env(safe-area-inset-right));
-    bottom: calc(24px + env(safe-area-inset-bottom));
-    width: auto;
-    margin-top: 0;
-  }
-}
 
 .sticky-pad {
   position: fixed;

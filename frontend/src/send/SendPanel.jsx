@@ -1,12 +1,23 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { buildRows, isInlineImage, isLongText, retentionLabel } from './chat.js'
-import Composer from './components/Composer.jsx'
-import Message from './components/Message.jsx'
-import Topbar from './components/Topbar.jsx'
+import Composer from './Composer.jsx'
+import Message from './Message.jsx'
+import SendHeader from './SendHeader.jsx'
+import './send.css'
+
+// Streak Send, as a panel inside the task app rather than an app of its own.
+// It is mounted with the rest of the page and stays mounted while closed, so
+// the chat has already loaded by the time the dock button opens it, and the
+// scroll position, a half-typed message and any upload in flight all survive
+// closing and reopening it.
+//
+// Phones get it over the page, above the dock; desktops get a LinkedIn-style
+// message window hung above the dock in the bottom-right corner (send.css).
 
 // Same cadence as the task app: a file sent from the phone shows up on the
-// desktop within a few seconds without anyone touching anything.
+// desktop within a few seconds. Only while the panel is open, though; closed,
+// it costs nothing, and opening it refreshes at once.
 const POLL_MS = 5000
 // Within this many pixels of the bottom counts as "reading the latest", and
 // new items keep the view pinned there; scrolled further up, they don't.
@@ -29,7 +40,7 @@ function measure(url) {
 let tempSeq = 0
 const tempId = () => `pending-${++tempSeq}`
 
-export default function App() {
+export default function SendPanel({ open, onClose, onError }) {
   const [items, setItems] = useState([])
   const [pending, setPending] = useState([])
   const [retentionDays, setRetentionDays] = useState(7)
@@ -38,6 +49,11 @@ export default function App() {
   const [dragging, setDragging] = useState(false)
   const scroller = useRef(null)
   const stick = useRef(true)
+  const openRef = useRef(open)
+  openRef.current = open
+  // The header's menu takes Escape first; the panel only closes on an Escape
+  // that had no menu to close.
+  const menuOpen = useRef(false)
   // Pictures sent from this tab keep drawing from the local copy after they
   // land, rather than flashing blank while the same bytes come back down.
   const previews = useRef(new Map())
@@ -59,10 +75,11 @@ export default function App() {
     }
   }, [])
 
+  // Loaded with the page, polled only while open. A hidden tab skips its
+  // polls and catches up the moment it is shown.
   useEffect(() => {
     refresh()
-    // A hidden tab skips its polls and catches up the moment it is shown.
-    const tick = () => { if (!document.hidden) refresh() }
+    const tick = () => { if (openRef.current && !document.hidden) refresh() }
     const timer = setInterval(tick, POLL_MS)
     document.addEventListener('visibilitychange', tick)
     return () => {
@@ -77,9 +94,12 @@ export default function App() {
   }
   const onScroll = () => {
     const el = scroller.current
+    if (!el.clientHeight) return   // closed: display:none reports all zeros
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX
   }
-  useLayoutEffect(() => { if (stick.current) pin() }, [items, pending])
+  useLayoutEffect(() => { if (open && stick.current) pin() }, [items, pending, open])
+  // Opening catches up straight away rather than on the next tick.
+  useEffect(() => { if (open) refresh() }, [open, refresh])
   const onImageLoad = () => { if (stick.current) pin() }
 
   const addItem = (item) =>
@@ -96,7 +116,7 @@ export default function App() {
     try {
       addItem(await api.sendText(text))
     } catch (e) {
-      alert(`Sending failed: ${e.message}`)
+      onError(`Sending failed: ${e.message}`)
       throw e
     } finally {
       dropPending(id)
@@ -112,7 +132,7 @@ export default function App() {
       addItem(item)
     } catch (e) {
       if (preview) URL.revokeObjectURL(preview)
-      alert(`Couldn't send ${file.name || 'that file'}: ${e.message}`)
+      onError(`Couldn't send ${file.name || 'that file'}: ${e.message}`)
     } finally {
       dropPending(id)
     }
@@ -143,7 +163,7 @@ export default function App() {
     try {
       await api.clear()
     } catch (e) {
-      alert(`Clearing failed: ${e.message}`)
+      onError(`Clearing failed: ${e.message}`)
     }
     previews.current.forEach((url) => URL.revokeObjectURL(url))
     previews.current.clear()
@@ -156,13 +176,13 @@ export default function App() {
       const r = await api.setRetention(days)
       setRetentionDays(r.retention_days)
     } catch (e) {
-      alert(`Saving failed: ${e.message}`)
+      onError(`Saving failed: ${e.message}`)
     }
     await refresh()
   }
 
-  // Dropping files anywhere on the window sends them. Without the
-  // preventDefault the browser would navigate away to show the file instead.
+  // Dropping files on the panel sends them. Without the preventDefault the
+  // browser would navigate away to show the file instead.
   const carriesFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes('Files')
   const dropHandlers = {
     onDragOver: (e) => {
@@ -185,26 +205,36 @@ export default function App() {
   const rows = useMemo(() => buildRows([...items, ...pending]), [items, pending])
 
   return (
-    <div className="send-app" {...dropHandlers}>
-      <Topbar
+    <section
+      className={`send-panel dock-panel ${open ? 'open' : ''}`}
+      aria-label="Streak Send"
+      aria-hidden={!open}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !menuOpen.current) onClose()
+      }}
+      {...dropHandlers}
+    >
+      <SendHeader
         items={items}
         retentionDays={retentionDays}
         onClear={clear}
         onSetRetention={setRetention}
+        onClose={onClose}
+        onMenuChange={(v) => { menuOpen.current = v }}
       />
 
-      {error && <div className="banner">{error}</div>}
+      {error && <div className="send-banner">{error}</div>}
 
-      <main className="chat" ref={scroller} onScroll={onScroll}>
-        <div className="chat-inner">
+      <main className="send-chat" ref={scroller} onScroll={onScroll}>
+        <div className="send-chat-inner">
           {loaded && (
-            <p className="retention-note">
+            <p className="send-retention-note">
               {rows.length ? '' : 'Send yourself a message or a file. '}
               Everything here is kept on the host for {retentionLabel(retentionDays)}, then deleted.
             </p>
           )}
           {rows.map((row) => (row.type === 'day'
-            ? <div key={row.key} className="day">{row.label}</div>
+            ? <div key={row.key} className="send-day">{row.label}</div>
             : (
               <Message
                 key={row.key}
@@ -219,7 +249,7 @@ export default function App() {
 
       <Composer onSendText={sendText} onSendFiles={sendFiles} />
 
-      {dragging && <div className="drop-overlay">Drop to send</div>}
-    </div>
+      {dragging && <div className="send-drop-overlay">Drop to send</div>}
+    </section>
   )
 }

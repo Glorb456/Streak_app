@@ -12,9 +12,23 @@ import SettingsMenu from './components/SettingsMenu.jsx'
 import DayTaskList from './components/DayTaskList.jsx'
 import SyncMenu from './components/SyncMenu.jsx'
 import StickyNotes from './components/StickyNotes.jsx'
+import Dock from './components/Dock.jsx'
+import SendPanel from './send/SendPanel.jsx'
 import ConflictsModal from './components/ConflictsModal.jsx'
 import Onboarding, { needsOnboarding, markOnboarded } from './components/Onboarding.jsx'
 import Haptic from './components/Haptic.jsx'
+
+// True once, for a page opened at /?send (where the retired /send/ address
+// now redirects). The query is dropped straight away so a reload, or the URL
+// saved to a home screen afterwards, doesn't keep reopening it.
+function openSendFromUrl() {
+  const params = new URLSearchParams(window.location.search)
+  if (!params.has('send')) return false
+  params.delete('send')
+  const rest = params.toString()
+  window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash)
+  return true
+}
 
 export default function App() {
   const now = new Date()
@@ -47,6 +61,14 @@ export default function App() {
   const [selectedDay, setSelectedDay] = useState(todayIso())
   // First-run tour; reopenable from the settings menu.
   const [showTour, setShowTour] = useState(() => needsOnboarding())
+  // Which dock panel is open: null | 'notes' (the sticky pad) | 'send'. One
+  // value, so the two can never be open together. /?send opens Send — the
+  // old /send/ address redirects there, as do the other apps' links to it.
+  const [dockPanel, setDockPanel] = useState(() => (openSendFromUrl() ? 'send' : null))
+  const dockRef = useRef(null)
+  const notesLaunchRef = useRef(null)
+  const toggleDockPanel = (which) => setDockPanel((cur) => (cur === which ? null : which))
+  const closeDockPanel = useCallback(() => setDockPanel(null), [])
 
   const weeks = useMemo(() => monthWeeks(year, month), [year, month])
   const rangeStart = iso(weeks[0][0])
@@ -331,6 +353,7 @@ export default function App() {
           streak={streak}
           onChanged={syncAll}
           onShowTour={() => setShowTour(true)}
+          onOpenSend={() => setDockPanel('send')}
         />
       </header>
 
@@ -372,12 +395,29 @@ export default function App() {
         onDragActive={setDragging}
       />
 
-      {/* Renders its own launcher bar in flow, which is why it sits here and
-          not at the end: on a phone that bar lands directly under the day
-          list. On desktop the bar is pinned to the bottom-right corner
-          instead. Notes live in Streak Notes; outside the modal branch so it
-          stays reachable either way. */}
-      <StickyNotes />
+      {/* In flow straight after the day list, which is what puts it at the
+          bottom of a phone's screen; from 641px up it is pinned to the
+          bottom-right corner instead. Outside the modal branch so it stays
+          reachable either way. */}
+      <Dock
+        dockRef={dockRef}
+        notesRef={notesLaunchRef}
+        panel={dockPanel}
+        onToggle={toggleDockPanel}
+      />
+      <StickyNotes
+        open={dockPanel === 'notes'}
+        onClose={closeDockPanel}
+        anchorRef={notesLaunchRef}
+        dockRef={dockRef}
+      />
+      {/* Always mounted: Send loads with the page, so opening it is instant,
+          and a draft or an upload survives closing it. */}
+      <SendPanel
+        open={dockPanel === 'send'}
+        onClose={closeDockPanel}
+        onError={(message) => alert(message)}
+      />
 
       {conflictsOpen && (
         <ConflictsModal

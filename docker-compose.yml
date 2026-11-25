@@ -62,7 +62,6 @@ services:
       - notes-backend
       - notes-frontend
       - send-backend
-      - send-frontend
 
   # Streak Notes: a second, independent app reached through the same nginx (and
   # therefore the same oauth2-proxy session) at /notes/. It shares nothing with
@@ -91,8 +90,10 @@ services:
     depends_on:
       - notes-backend
 
-  # Streak Send: a third app on the same origin, at /send/ — a chat with nobody
-  # else in it, for moving text and files between devices. Its own API and its
+  # Streak Send's API: a chat with nobody else in it, for moving text and files
+  # between devices. Its UI is a panel inside the task frontend (it used to be
+  # a send-frontend container of its own; a node that still has one running can
+  # drop it with `docker compose up -d --remove-orphans`). Its own API and its
   # own storage. Nothing it holds is synced to other nodes or put in the buddy
   # snapshots: it lives only on the machine it was sent to, every item expires
   # after the retention period (7 days unless changed in the app), and Clear
@@ -106,12 +107,6 @@ services:
       # browse, and a volume needs nothing from the host — no directory in
       # the checkout to gitignore, no uid to match.
       - streak_send:/data
-
-  send-frontend:
-    build: ./send/frontend
-    restart: unless-stopped
-    depends_on:
-      - send-backend
 
   # Public path only: Tailscale Funnel -> here -> frontend. Funnel is anonymous,
   # so this is what restricts access to a single Google account. The LAN path

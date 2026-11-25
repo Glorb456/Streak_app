@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Streak: a self-hosted task calendar with daily-habit streak tracking, plus **Streak Notes**, a second independent OneNote-style app living in `notes/`, and **Streak Send**, a third living in `send/`: a chat with no other participant, for moving text and files between devices. Everything runs in Docker behind one nginx + oauth2-proxy (one Google login covers all three apps). It's a personal homelab project; most code is AI-generated and changes are logged in `EDITS.md` — append a dated section there after a significant pass.
+Streak: a self-hosted task calendar with daily-habit streak tracking, plus **Streak Notes**, a second independent OneNote-style app living in `notes/`, and **Streak Send**, a chat with no other participant for moving text and files between devices — its API lives in `send/backend/`, its UI is a panel inside the task app (`frontend/src/send/`). Everything runs in Docker behind one nginx + oauth2-proxy (one Google login covers everything). It's a personal homelab project; most code is AI-generated and changes are logged in `EDITS.md` — append a dated section there after a significant pass.
 
 Note: the live deployment on this machine runs **from this checkout** — compose project `streak_app` (pinned by `name:` in `docker-compose.yml`), working dir `/home/siddhant/Documents/homelab/streak-github`. So editing the source changes nothing a browser can see until the image is rebuilt: `docker compose up -d --build frontend` (it recreates the backends it depends on too). Confirm with the user before rebuilding — it briefly takes the live app down — and remember that a running tab keeps its old bundle until reloaded; the sync menu's build stamp says which one it has.
 
@@ -17,8 +17,10 @@ There are four long-form READMEs worth reading before a big change in their area
 There is **no node/npm/python on the host** — use Docker (the `node:20-alpine` image is already cached). Current baselines, all green as of 2026-10-01:
 
 ```bash
-# Task frontend unit tests — 111 tests (dates, task ordering, streak tint + Streak Viewer,
-# notes encoding, sync-menu state machine, haptics)
+# Task frontend unit tests — 143 tests (dates, task ordering, streak tint + Streak Viewer,
+# notes encoding, sync-menu state machine, haptics, the phone list's peek, and
+# Send's 23 in src/send/: day separators, burst timestamps, linkify, image
+# sizing, the 200-character text rule)
 docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine npx vitest run
 # Single test file:
 docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine npx vitest run src/tasks.test.js
@@ -27,15 +29,10 @@ docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine npx vitest run sr
 # rejection, and the whole drawing engine: codec, doc merge, erase, geometry)
 docker run --rm -v "$PWD/notes/frontend":/app -w /app node:20-alpine npx vitest run
 
-# Send frontend unit tests — 23 tests (day separators, burst timestamps, linkify,
-# image sizing, the 200-character text rule)
-docker run --rm -v "$PWD/send/frontend":/app -w /app node:20-alpine npx vitest run
-
 # Build checks (dist/ is gitignored; Docker images build from source)
 docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine npm run build
 docker run --rm -v "$PWD/notes/frontend":/app -w /app node:20-alpine npm run build
-docker run --rm -v "$PWD/send/frontend":/app -w /app node:20-alpine npm run build
-# All three node_modules trees currently carry their dev deps, so no install step
+# Both node_modules trees currently carry their dev deps, so no install step
 # is needed. If vite/vitest ever goes missing, wrap the command:
 #   sh -c "npm install --no-audit && npm run build"
 
@@ -63,18 +60,18 @@ Both backend suites run against the real thing on purpose — a real Postgres fo
 
 ## Architecture
 
-Three parallel app stacks, one origin:
+Two frontends and three APIs, one origin:
 
 ```
 /            frontend/        React (Vite) SPA — the task calendar
 /api/        backend/         FastAPI + PostgreSQL 16 (tasks, daily tasks, settings, sync)
 /notes/      notes/frontend/  React SPA — notebook app
 /api/notes/  notes/backend/   FastAPI over plain files in notes/notebook/ — NO database
-/send/       send/frontend/   React SPA — Streak Send chat
+/send/       (redirect)       302 → /?send, which opens the Send panel in the task app
 /api/send/   send/backend/    FastAPI over plain files in the streak_send volume — NO database
 ```
 
-`frontend/nginx.conf` is the single router. nginx matches the longest prefix, so `location /api/notes/` and `/api/send/` win over `/api/` without any app knowing about the others, and `location /notes/` and `/send/` proxy with a trailing slash so those containers serve ordinary root-relative paths (their Vite `base` is `/notes/` and `/send/` to match). `absolute_redirect off` keeps the bare `/notes` → `/notes/` redirects relative. An absolute one is built from the container's own `http://…:80` and dropped `:3000` and the Funnel's https. **Every compose file that builds `./frontend` must define every upstream nginx.conf names** (`docker-compose.mirror.yml` included), because nginx refuses to start when a `proxy_pass` host doesn't resolve.
+`frontend/nginx.conf` is the single router. nginx matches the longest prefix, so `location /api/notes/` and `/api/send/` win over `/api/` without any app knowing about the others, and `location /notes/` proxies with a trailing slash so that container serves ordinary root-relative paths (its Vite `base` is `/notes/` to match). Send had its own `send-frontend` container the same way until 2026-11; nodes that pulled past that may still have it running as an orphan (`docker compose up -d --remove-orphans` drops it). `absolute_redirect off` keeps the bare `/notes` → `/notes/` redirects relative. An absolute one is built from the container's own `http://…:80` and dropped `:3000` and the Funnel's https. **Every compose file that builds `./frontend` must define every upstream nginx.conf names** (`docker-compose.mirror.yml` included), because nginx refuses to start when a `proxy_pass` host doesn't resolve.
 
 **Two access paths, and only one of them is authenticated:**
 
@@ -122,7 +119,10 @@ Details that bite:
 - `useDragOrder.js`: drag-reorder built on pointer events (HTML5 DnD never fires on iOS Safari). It measures once at pointerdown and writes transforms directly to nodes so React never re-renders mid-drag. Desktop calendar drags the card itself; mobile list drags a ☰ handle (`touch-action: none` is load-bearing). A 5 px threshold and a 300 ms post-drag click grace keep tap-to-edit and double-click-to-edit alive.
 - `failover.js` + `public/sw.js`: clients cache the failover origin chain in localStorage and walk it **strictly in order**, stopping at the first reachable origin, so a live host means no backup is ever probed. Cross-origin probes use `mode: 'no-cors'` (a funnel's cookie-less 401 carries no CORS headers, and an opaque response still proves the machine answered). The service worker is network-first, caches only the app shell, and never touches `/api`, `/oauth2`, `/notes` or `/send` (its scope is `/`, so a new app under its own prefix must be added to that list), and the script itself is served outside oauth2-proxy's auth (see above for why); it drops a timestamped `/__served-from-cache` marker that `shellcache.js` reads once at boot and consumes.
 - `syncstate.js` is the pure state machine behind the sync menu (`offline` → `cached` → `stale`/`down` → `connecting` → `ok`), kept separate precisely so it can be unit-tested. `vite.config.js` stamps `__BUILD_ID__` into the bundle, and `SyncMenu.jsx` compares the entry-asset path in the freshly-fetched `/` against the one this tab is running — that comparison is how a stale tab or a never-rebuilt container becomes visible from the inside.
-- Sticky notes (`StickyNotes.jsx`) are opened from one `.sticky-launch` bar rendered in ordinary flow after `DayTaskList` — a phone gets it as a bar under today's tasks, and a `min-width: 641px` rule pins that same element to the bottom-right corner, so there is no second copy to keep in step. They store their content in Streak Notes' app-owned "Sticky Notes" section via `notesApi` — same origin, same cookie, no second store. A note's title is its first line, sanitised the same way the store sanitises filenames so the name and the first line can't disagree; a rename the store rejects as a duplicate is remembered so it isn't retried on every keystroke.
+- **Phone layout (≤640px) never scrolls the page**: `.app` is one `100dvh` flex column (topbar, daily bar, calendar at natural height; `.day-list-slot` takes the rest; `.dock` last), `html, body` are `overflow: hidden`, and only `.day-list-items` scrolls. Anything that can be taller than the screen has to scroll itself (hence `max-height` + `overflow-y: auto` on `.dropdown` there), since `.app`'s `overflow: hidden` clips it otherwise. `DayTaskList` measures after every render and on slot resize and, via the pure `peek.js`, shortens the list when it overflows so the row at the cut shows 30–70% — a list cut on a row boundary reads as complete. Desktop keeps the ordinary scrolling page.
+- **The dock** (`Dock.jsx`): Quick notes | Streak Send. App owns one `dockPanel` value (`null | 'notes' | 'send'`), so the two panels are never open together and tapping the other button switches straight across. On a phone the dock is the bottom bar split in half and both panels fill the screen above it (`.dock-panel` in styles.css — the pad gets no inline size there); from 641px it is pinned bottom-right and each panel hangs above its button. The pad's outside-tap close excludes the whole dock, or a tap on Send would close-then-race the switch.
+- **Send panel** (`send/SendPanel.jsx`) is always mounted and hidden with `display: none`, so the chat loads with the page and drafts/uploads survive closing it; it polls only while open. Every Send class is `send-`-prefixed because the panel shares a stylesheet with the task app's `.topbar`/`.dropdown`. `/?send` opens it on load (`openSendFromUrl` strips the query). Its buttons carry `<Haptic>`, so its send button is `type="button"` + `onClick`: a tap lands on the label, whose own activation behaviour would replace a submit button's.
+- Sticky notes (`StickyNotes.jsx`) are controlled by App (`open`/`onClose`) and opened from the dock's yellow half. They store their content in Streak Notes' app-owned "Sticky Notes" section via `notesApi` — same origin, same cookie, no second store. A note's title is its first line, sanitised the same way the store sanitises filenames so the name and the first line can't disagree; a rename the store rejects as a duplicate is remembered so it isn't retried on every keystroke.
 - **Haptics** (`haptics.js`, `components/Haptic.jsx`): iOS has no `navigator.vibrate`. The one web haptic is the tick of an `<input type="checkbox" switch>`, and since iOS 26.5 only a **real tap landing on a `<label>`** for that switch plays it; script can't. So every tappable element carries a `<Haptic kind=… />` child: an invisible label stretched over it, last child in a button, first child in a container whose buttons are positioned above it. A new button should get one too. Consequences: the host's `e.target` is now the label (the day cell's double-click check accounts for that), the switch must stay `visibility: hidden` and unstyled (hence `.panel-row > input`), iOS has one tick at one strength (the kinds only differ on Android), and drags (`useDragOrder` → `throttledHaptic(3)`, capped at 3 ticks a second) are silent on iOS 26.5+.
 - Styling is one `styles.css` (~1720 lines), no framework. Notable scoped blocks: mobile ≤640px (calendar collapses to dots + `DayTaskList`), wide task modal ≥820px, the `(pointer: coarse)` 16px focus-zoom guard (every text input must compute ≥16px on touch devices, or iOS zooms the viewport on focus), and the cyberpunk skin from ~line 1517 — every skin override lives under `.app.cyberpunk`, toggled by the `cyberpunk_skin` setting (App.jsx skips the inline background style when it's on so the CSS grid overlay survives).
 - localStorage keys: `streak.onboarded.v1` (first-run tour), `streak_failover_origins`. Streak Notes adds `streak-notes.tools.v1` (pencil slots, deliberately per-device).
@@ -150,4 +150,4 @@ A chat with only one participant: every item is "sent" and sits on the right. Al
 - Uploads are a **raw body** (`POST /files?name=`), streamed straight into the staging directory by `store.Upload`, not multipart. The XHR in `api.js` reports progress. The client sends `w`/`h` for images so the bubble can be sized before the picture loads.
 - Inline images are decided by **magic bytes** (PNG/JPEG/GIF/WebP/AVIF; never SVG or HEIC). Everything else is served as an attachment with `nosniff` + `CSP: sandbox`, even when the request asks for `inline`.
 - Retention defaults to 7 days (1–365) and is stored in `settings.json`, which is the only file Clear history keeps. Expired items are swept on every list and every 10 min by the lifespan task. Shortening the clear time deletes past-limit items immediately, and the client confirms the count first.
-- `src/chat.js` is the pure, tested part of the frontend (rows, day labels, linkify, `fitImage`). The poll is 5 s and skips hidden tabs. Uploads are serialised through one promise queue so picked files land in the order picked. Like Notes, it has no `<Haptic>` labels yet.
+- The UI is the task app's Send panel (`frontend/src/send/`, see the frontend conventions above). `chat.js` there is the pure, tested part (rows, day labels, linkify, `fitImage`). The poll is 5 s, only while the panel is open, and skips hidden tabs. Uploads are serialised through one promise queue so picked files land in the order picked.

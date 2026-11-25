@@ -5,7 +5,9 @@
 // worker would fight is excluded up front:
 //
 //   - /api, /notes and /send are never touched, so the 5s poll and every
-//     backend always hit the network, and the other two apps are their own,
+//     backend always hit the network, and Streak Notes is its own app (/send
+//     is only a redirect now — Send is a panel in this app — and stays
+//     excluded so that redirect is always the server's),
 //   - /oauth2 is never touched, and redirect responses are passed through
 //     uncached, so login flows behave exactly as before,
 //   - only same-origin GETs are considered at all.

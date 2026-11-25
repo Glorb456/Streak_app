@@ -34,7 +34,7 @@ const STEPS = [
   {
     icon: '⚙️',
     title: 'Everything else',
-    body: 'The emoji button (top right) opens settings: categories, daily tasks, colors, the cyberpunk skin, and backups. The yellow “Quick notes” bar — bottom-right on a desktop, under today’s tasks on a phone — is your sticky notes, “Launch Streak notes” opens the full notes app, and “Launch Streak Send” opens a private chat for moving text and files between your devices.',
+    body: 'The emoji button (top right) opens settings: categories, daily tasks, colors, the cyberpunk skin, and backups. At the bottom — the corner on a desktop, the bar along the bottom of a phone — the yellow “Quick notes” button opens your sticky notes and the green “Streak Send” one opens a private chat for moving text and files between your devices. “Launch Streak notes” in settings opens the full notes app.',
   },
 ]
 

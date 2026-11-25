@@ -1716,3 +1716,78 @@ Asked for: taptic feedback when reordering tasks, up to 3 Hz.
   - shortest gap 334 ms; both drags committed one reorder PUT each.
 - Not rebuilt into the running `streak_app` stack:
   `docker compose up -d --build frontend`.
+
+# 2026-11-25 — Send folded into the task app; phone layout stops scrolling
+
+Asked for: Streak Send as part of the task app, not a separate one. On a phone,
+the Quick notes bar split in half, with a green half that opens Send over the
+app and closes it again. Both buttons stay visible while either panel is open,
+and the two panels are never open together. Send loads with the app. The phone
+page doesn't scroll, only the task list does, and the dock sits at the bottom.
+A full task list always shows part of a row at the bottom, so it's clear there
+are more. On desktop nothing else changes, and Send is a popup like Quick
+notes (LinkedIn-DM style).
+
+- **Send's UI moved** from `send/frontend/` (its own container) to
+  `frontend/src/send/`. The moved files are `SendPanel.jsx` (was `App.jsx`),
+  `SendHeader.jsx` (was `Topbar.jsx`), `Composer.jsx`, `Message.jsx`,
+  `chat.js` + its 23 tests, `api.js` and `send.css`. Every class is
+  `send-`-prefixed, because the task app already has `.topbar`, `.dropdown`
+  and `.panel-row`. The header's menu lost **Launch Streak** and **Launch
+  Streak Notes** and gained a × button. `send/backend/` is untouched.
+- **The panel is always mounted.** It is hidden with `display:none`, so the
+  chat loads with the page, and a draft or an upload in flight survives
+  closing it. It polls only while open, and refreshes when opened. Errors go
+  through an `onError` prop instead of `alert` directly.
+- **Dock** (`components/Dock.jsx`): the Quick notes and Streak Send buttons.
+  App holds one `dockPanel` (`null | 'notes' | 'send'`), so only one panel can
+  be open; tapping the other button switches straight across.
+  `StickyNotes` is now controlled (`open`/`onClose`), and its outside-tap close
+  ignores the whole dock. On a phone, both panels fill the screen above the dock
+  (`.dock-panel`). On desktop the pad still hangs off its button, and Send is a
+  380 px window above the dock's right edge. An outside click leaves Send open;
+  × or Escape inside it closes it.
+- **Phone page never scrolls.** `.app` is a `100dvh` flex column and
+  `html, body` are `overflow:hidden`. `.day-list-slot` takes whatever space is
+  left, and `.day-list-items` scrolls inside it (it was `max-height: 45vh`).
+  Settings dropdowns get their own `max-height` + scroll, because nothing can
+  scroll the page down to them now. `interactive-widget=resizes-content` in
+  the viewport makes Android's keyboard shrink the layout instead of
+  covering it.
+- **Peek** (`peek.js`, 9 tests): the list's height is luck, so the cut can land
+  on a row boundary. If the row at the edge shows less than 30% or more than
+  70%, the list is shortened until a row shows 60%. It is never lengthened,
+  and the spare pixels sit under the box. `DayTaskList` re-measures after every
+  render and whenever the slot resizes.
+- **Old address**: nginx answers `/send` and `/send/` with `302 /?send`, and
+  App opens the panel and strips the query. Streak Notes' **Launch Streak
+  Send** points there too. The settings menu's entry is now **Open Streak
+  Send**. `send-frontend` is gone from both compose files. Nodes that
+  update by pull + `up -d --build` keep the old container as a harmless
+  orphan until `--remove-orphans`.
+
+## Verification
+
+- Task frontend: **143 tests passed** (111 + 9 peek + Send's 23 moved in).
+  `npm run build` is clean for both frontends. `nginx -t` passes. Both compose
+  files list the expected services.
+- **52 Playwright checks** (1.49, Chromium + WebKit, built bundle, stubbed API),
+  on a 390×844 touch phone and a 1280×900 desktop:
+  - Page `scrollHeight` equals the viewport, and the wheel doesn't move it.
+  - The dock sits 10 px from the bottom, and its two halves are equal.
+  - Send items are fetched at boot with the panel closed.
+  - Send opens and stops above the dock, and the dock stays hittable.
+  - A text sends.
+  - Notes ↔ Send switch in one tap, and tapping again closes.
+  - The chat survives closing.
+  - A partial row of 30–70% shows at every viewport height from 640 to 932
+    (step 13) with 14 tasks.
+  - The list scrolls inside.
+  - `/?send` opens the panel and strips the query.
+  - Desktop: the dock is pinned 24/24, there is no layout lock, and Send sits
+    above the dock right-aligned, stays open on an outside click and closes on
+    Escape. The pad still hangs off its button. The settings entry opens Send.
+- Screenshots looked over for the default and cyberpunk skins. They caught the
+  composer collapsing to 0 px, because it was measured while hidden (fixed).
+- Not checked on a real iPhone. In particular, iOS still pans the visual
+  viewport for the keyboard instead of resizing it.

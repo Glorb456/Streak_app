@@ -7,11 +7,11 @@ import NotesEditor from './NotesEditor.jsx'
 // ruled yellow paper, handwriting. It lives only in the task app — Streak
 // Notes is already a notes app and doesn't need a second one floating over it.
 //
-// It is opened from one yellow launcher bar that is rendered in ordinary
-// document flow, directly under the day list. On a phone that is where it
-// stays — a bar under today's tasks; from 641px up styles.css locks the same
-// element to the bottom-right corner. One element, two layouts, so there is no
-// second copy to keep in step.
+// It is opened from the yellow half of the dock (Dock.jsx), which App owns
+// along with which panel is open: the pad and Streak Send share the dock and
+// are never open together. On a phone the dock is the bar at the bottom of the
+// screen and the pad fills the space above it; from 641px up the dock sits in
+// the bottom-right corner and the pad hangs off the Quick notes button.
 //
 // The notes themselves are stored in Streak Notes, in its app-owned "Sticky
 // Notes" section, as ordinary markdown. Both apps sit behind one nginx and one
@@ -72,10 +72,9 @@ const TrashIcon = () => (
   </svg>
 )
 
-export default function StickyNotes() {
-  const [open, setOpen] = useState(false)
-  // The launcher's viewport rect, remeasured while the pad is open: on the
-  // phone layout the launcher is in flow and scrolls, on desktop it is pinned.
+export default function StickyNotes({ open, onClose, anchorRef, dockRef }) {
+  // The launcher's viewport rect, remeasured while the pad is open. Only the
+  // desktop layout reads it; a phone places the pad with CSS.
   const [anchor, setAnchor] = useState(null)
   const [view, setView] = useState('list')       // 'list' | 'note'
   const [section, setSection] = useState(null)
@@ -84,7 +83,6 @@ export default function StickyNotes() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const launchRef = useRef(null)
   const padRef = useRef(null)
   const noteRef = useRef(null)
   const savedRef = useRef('')
@@ -100,15 +98,15 @@ export default function StickyNotes() {
   // Layout effect, not effect: the pad's first render has no anchor yet, and
   // measuring before paint is what keeps it from being drawn in the fallback
   // corner and jumping. No scroll listener — the only layout that reads the
-  // anchor is the desktop one, where the launcher is position:fixed and its
-  // rect does not move with the page.
+  // anchor is the desktop one, where the dock is position:fixed and its rect
+  // does not move with the page.
   useLayoutEffect(() => {
     if (!open) return undefined
-    const measure = () => setAnchor(launchRef.current?.getBoundingClientRect() ?? null)
+    const measure = () => setAnchor(anchorRef.current?.getBoundingClientRect() ?? null)
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [open])
+  }, [open, anchorRef])
 
   // ------------------------------------------------------------- saving
 
@@ -264,39 +262,38 @@ export default function StickyNotes() {
 
   useEffect(() => {
     if (!open) return undefined
-    const esc = (e) => { if (e.key === 'Escape') setOpen(false) }
+    const esc = (e) => { if (e.key === 'Escape') onClose() }
     document.addEventListener('keydown', esc)
     return () => document.removeEventListener('keydown', esc)
-  }, [open])
+  }, [open, onClose])
 
-  // A tap outside closes. On a phone the pad covers most of the screen and the
-  // launcher is behind it, so without this there is no way back out — the old
-  // floating icon sat above the pad and doubled as the close button.
-  // The launcher is excluded because its own click already toggles; letting
-  // this fire there too would close and immediately reopen.
+  // A tap outside closes. The whole dock is excluded, not just the Quick
+  // notes half: its buttons toggle and switch panels themselves, and letting
+  // this fire first would close the pad and then reopen it (or race the
+  // switch to Send).
   useEffect(() => {
     if (!open) return undefined
     const away = (e) => {
       if (padRef.current?.contains(e.target)) return
-      if (launchRef.current?.contains(e.target)) return
-      setOpen(false)
+      if (dockRef.current?.contains(e.target)) return
+      onClose()
     }
     document.addEventListener('pointerdown', away)
     return () => document.removeEventListener('pointerdown', away)
-  }, [open])
+  }, [open, onClose, dockRef])
 
-  // The pad is clamped into the viewport either way. On a phone it is pinned to
-  // the bottom of the screen rather than hung off the launcher: the launcher is
-  // in flow there, so anchoring to it would fling the pad off-screen as soon as
-  // the page was scrolled.
+  // On a phone the pad fills the space between the top of the screen and the
+  // dock, which styles.css does on its own (.dock-panel) — so the dock stays
+  // visible to switch to Send or close the pad. Wider, it hangs off the Quick
+  // notes button, clamped into the viewport.
   const narrow = window.innerWidth <= 640
-  const width = narrow ? window.innerWidth - EDGE * 2 : 340
-  const height = Math.min(narrow ? window.innerHeight - EDGE * 3 : 560, window.innerHeight - EDGE * 2)
+  const width = 340
+  const height = Math.min(560, window.innerHeight - EDGE * 2)
   const maxTop = Math.max(EDGE, window.innerHeight - height - EDGE)
   const right = anchor ? anchor.right : window.innerWidth - EDGE
   const above = anchor ? anchor.top : window.innerHeight - EDGE
   const panel = narrow
-    ? { width, height, left: EDGE, top: maxTop }
+    ? undefined
     : {
         width,
         height,
@@ -309,7 +306,7 @@ export default function StickyNotes() {
   return (
     <>
       {open && (
-        <div className="sticky-pad" ref={padRef} style={panel}>
+        <div className="sticky-pad dock-panel" ref={padRef} style={panel}>
           <div className="sticky-bar">
             {view === 'note' ? (
               <button type="button" className="sticky-btn back" onClick={backToList}>
@@ -413,24 +410,6 @@ export default function StickyNotes() {
           )}
         </div>
       )}
-
-      {/* Ordinary flow, so on a phone it lands directly under the day list;
-          styles.css pins the same element to the bottom-right corner from
-          641px up. */}
-      <button
-        type="button"
-        ref={launchRef}
-        className={`sticky-launch ${open ? 'on' : ''}`}
-        title="Quick notes"
-        aria-label="Quick notes"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <img src="/icons/sticky_note_icon.png" alt="" draggable="false" />
-        <span className="sticky-launch-label">Quick notes</span>
-        <span className="sticky-launch-plus" aria-hidden="true">+</span>
-        <Haptic />
-      </button>
     </>
   )
 }

@@ -1,19 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { MAX_RETENTION_DAYS, countOlderThan, retentionLabel } from '../chat.js'
-
-// All three apps share one origin behind one oauth2-proxy session, so moving
-// between them is a plain navigation — no second login, no token to hand over.
-const STREAK_URL = '/'
-const NOTES_URL = '/notes/'
+import Haptic from '../components/Haptic.jsx'
+import { MAX_RETENTION_DAYS, countOlderThan, retentionLabel } from './chat.js'
 
 const PRESETS = [1, 7, 30, 90]
 
-export default function Topbar({ items, retentionDays, onClear, onSetRetention }) {
+// The Send panel's title bar: its name, the ⚙ menu (clear history, clear
+// time) and a close button. The dock button toggles the panel too; the ×
+// is here because on a desktop the window sits a long way from the dock's
+// small button, the way a chat window carries its own close.
+export default function SendHeader({ items, retentionDays, onClear, onSetRetention, onClose, onMenuChange }) {
   const [open, setOpen] = useState(false)
   const [panel, setPanel] = useState(null) // null | 'retention'
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const ref = useRef(null)
+
+  useEffect(() => { onMenuChange(open) }, [open, onMenuChange])
 
   const close = () => { setOpen(false); setPanel(null) }
 
@@ -62,49 +64,46 @@ export default function Topbar({ items, retentionDays, onClear, onSetRetention }
   }
 
   return (
-    <header className="topbar">
-      <span className="app-name">Streak Send</span>
+    <header className="send-top">
+      <span className="send-title">Streak Send</span>
 
-      <div className="settings" ref={ref}>
+      <div className="send-settings" ref={ref}>
         <button
           type="button"
-          className="icon-btn"
-          aria-label="settings"
+          className="send-icon-btn"
+          aria-label="Send settings"
           aria-expanded={open}
           onClick={() => { setOpen((v) => !v); setPanel(null) }}
         >
           ⚙
+          <Haptic />
         </button>
 
         {open && !panel && (
-          <div className="dropdown">
-            <button type="button" onClick={() => { window.location.href = STREAK_URL }}>
-              Launch Streak
-            </button>
-            <button type="button" className="launch-notes" onClick={() => { window.location.href = NOTES_URL }}>
-              Launch Streak Notes
-            </button>
+          <div className="send-menu">
             <button type="button" className="danger" onClick={clear}>
               Clear history
+              <Haptic kind="warning" />
             </button>
             <button
               type="button"
               onClick={() => { setDraft(String(retentionDays)); setPanel('retention') }}
             >
               Change clear time
-              <span className="menu-value">{retentionLabel(retentionDays)}</span>
+              <span className="send-menu-value">{retentionLabel(retentionDays)}</span>
+              <Haptic />
             </button>
           </div>
         )}
 
         {open && panel === 'retention' && (
-          <div className="dropdown panel">
-            <div className="panel-title">Clear time</div>
-            <p className="panel-hint">
+          <div className="send-menu retention">
+            <div className="send-menu-title">Clear time</div>
+            <p className="send-menu-hint">
               Messages and files are deleted from the host this long after
               they were sent.
             </p>
-            <div className="presets">
+            <div className="send-presets">
               {PRESETS.map((d) => (
                 <button
                   key={d}
@@ -113,10 +112,11 @@ export default function Topbar({ items, retentionDays, onClear, onSetRetention }
                   onClick={() => setDraft(String(d))}
                 >
                   {retentionLabel(d)}
+                  <Haptic />
                 </button>
               ))}
             </div>
-            <div className="panel-row">
+            <div className="send-menu-row">
               <input
                 type="number"
                 inputMode="numeric"
@@ -127,14 +127,26 @@ export default function Topbar({ items, retentionDays, onClear, onSetRetention }
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') save() }}
               />
-              <span className="panel-unit">days</span>
-              <button type="button" className="panel-save" disabled={!valid || busy} onClick={save}>
+              <span className="send-menu-unit">days</span>
+              <button type="button" className="send-menu-save" disabled={!valid || busy} onClick={save}>
                 Save
+                <Haptic />
               </button>
             </div>
           </div>
         )}
       </div>
+
+      <button
+        type="button"
+        className="send-icon-btn"
+        aria-label="Close Streak Send"
+        title="Close"
+        onClick={onClose}
+      >
+        ×
+        <Haptic />
+      </button>
     </header>
   )
 }

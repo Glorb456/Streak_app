@@ -8,16 +8,14 @@ import Haptic from './Haptic.jsx'
 // the full name rides along in each button's title.
 const DAY_LETTERS = DAY_NAMES.map((d) => d[0])
 
-// Streak Notes and Streak Send share this origin (nginx proxies /notes/ and
-// /send/ to them), which is what lets the three apps share one authorization
-// state.
+// Streak Notes shares this origin (nginx proxies /notes/ to it), which is
+// what lets the two apps share one authorization state.
 const NOTES_URL = '/notes/'
-const SEND_URL = '/send/'
 
 // Streak emoji in the top right with the current streak count on top;
 // dropdown offers category colors, daily tasks + colors, background color,
 // and the streak emoji itself.
-export default function SettingsMenu({ categories, dailyTasks, settings, streak, onChanged, onShowTour }) {
+export default function SettingsMenu({ categories, dailyTasks, settings, streak, onChanged, onShowTour, onOpenSend }) {
   const [open, setOpen] = useState(false)
   const [panel, setPanel] = useState(null) // 'categories' | 'daily' | 'viewer' | 'background' | 'emoji' | 'failover'
   const [emojiDraft, setEmojiDraft] = useState('')
@@ -133,8 +131,10 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
             Launch Streak notes
             <Haptic />
           </button>
-          <button className="launch-send" onClick={() => { window.location.href = SEND_URL }}>
-            Launch Streak Send
+          {/* Send is part of this app now; this opens the same panel as the
+              green half of the dock. */}
+          <button className="launch-send" onClick={() => { setOpen(false); setPanel(null); onOpenSend() }}>
+            Open Streak Send
             <Haptic />
           </button>
         </div>

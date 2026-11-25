@@ -30,7 +30,8 @@ backend/    FastAPI; every query and schema init is an individual .sql file
             in backend/app/sql/ (init/ runs at startup, queries/ loaded by name)
 db          PostgreSQL 16, data in the streak_pgdata volume
 notes/      Streak Notes — a second, independent app (see notes/README.md)
-send/       Streak Send — a third: text and files between devices (send/README.md)
+send/       Streak Send's API — text and files between devices; its UI is a
+            panel in frontend/ (send/README.md)
 ```
 
 - **Sync**: the app loads everything once, the blue Sync button re-fetches,
@@ -66,14 +67,26 @@ send/       Streak Send — a third: text and files between devices (send/README
   of the daily tasks: only the checked ones color the calendar, so you can see
   the streak of one habit on its own. It changes the colors only — the streak
   number and the daily bar still count every task — and new daily tasks start
-  out checked. **Launch Streak notes** and **Launch Streak Send** at the
-  bottom of that menu switch apps.
+  out checked. **Launch Streak notes** at the bottom of that menu switches to
+  Streak Notes; **Open Streak Send** opens the Send panel.
+- **On a phone** the page itself never scrolls: the calendar and daily bar
+  stay put, the day's task list takes the rest of the screen and scrolls on
+  its own, and the dock sits along the bottom. When the list has more tasks
+  than fit, it is cut through the middle of a row, so a partly hidden task
+  always shows that there is more below.
+
+## The dock: Quick notes and Streak Send
+
+Two buttons share the bottom of the screen: yellow **Quick notes** and green
+**Streak Send**. On a phone they split the bar along the bottom in half; on a
+desktop they sit in the bottom-right corner. Each opens its panel and closes
+it again, and only one is open at a time — tapping the other one switches
+straight across. On a phone the open panel fills the screen above the dock,
+so both buttons stay in reach; on a desktop each hangs above its button.
 
 ## Sticky notes
 
-A draggable sticky-note icon floats over the task app — bottom right by
-default, and it remembers where you drag it (per device). Tapping it opens a pad
-in the shape of the pre-iOS 7 Notes app: leather bar, ruled yellow paper,
+**Quick notes** opens a pad in the shape of the pre-iOS 7 Notes app: leather bar, ruled yellow paper,
 handwriting, a Notes list behind the back button and `+` for a new note. The
 bottom toolbar keeps two of the original four buttons — make the current line a
 checkbox (the same checklist as a task's notes) and delete — since the list
@@ -103,7 +116,7 @@ in the notes top right → **Launch Streak**. Full details in
 
 ## Streak Send
 
-A chat window with nobody else in it, at `/send/`, for getting text and files
+A chat with nobody else in it, in the green half of the dock, for getting text and files
 from one device to another. Text up to 200 characters is a bubble, and longer
 text becomes a downloadable `.txt`. Images show in the chat. Any other file
 shows as its name with a download icon. Everything lives only on the host, in
@@ -111,8 +124,11 @@ the `streak_send` volume, and is deleted after 7 days (change it with the
 gear → **Change clear time**). **Clear history** deletes all of it from the
 host at once. Send is not synced to backups or included in buddy snapshots.
 
-Get there from **Settings → Launch Streak Send** or from the gear in Streak
-Notes. Full details in [send/README.md](send/README.md).
+It loads with the task app, so it is ready the moment it is opened. On a
+desktop it is a message window above the dock that stays open while you use
+the calendar (× or Escape closes it); dropping files on it sends them. The old
+`/send/` address, and **Launch Streak Send** in Streak Notes, open the task
+app with the panel open. Full details in [send/README.md](send/README.md).
 
 ## Install on iOS / iPadOS
 

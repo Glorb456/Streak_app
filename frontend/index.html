@@ -3,8 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <!-- viewport-fit=cover pairs with the black-translucent status bar below;
-         .app adds env(safe-area-inset-*) padding so nothing hides under the notch. -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+         .app adds env(safe-area-inset-*) padding so nothing hides under the notch.
+         interactive-widget: on Android the keyboard shrinks the layout viewport,
+         so the one-screen phone layout (and Send's composer) stays above it
+         rather than under it. iOS ignores it. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Streak</title>
 
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-32.png" />

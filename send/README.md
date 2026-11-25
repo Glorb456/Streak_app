@@ -2,19 +2,28 @@
 
 A chat window with nobody else in it, for moving text and files between your
 own devices: type on the phone, open it on the desktop, and the other way
-round. It is the third app on the Streak origin, beside the task calendar and
-Streak Notes. It sits behind the same Google login and shares nothing else:
-it has its own API and its own storage, and no database.
+round. It is a panel inside the task app, opened from the green half of the
+dock at the bottom of the screen. It sits behind the same Google login and
+shares nothing else with the task app: it has its own API and its own
+storage, and no database.
 
 ```
 send/
-  frontend/   React (Vite) SPA, served by nginx at /send/
-  backend/    FastAPI over a directory of files, in the streak_send volume
+  backend/              FastAPI over a directory of files, in the streak_send volume
+frontend/src/send/      the panel: SendPanel.jsx, SendHeader.jsx, Composer.jsx,
+                        Message.jsx, chat.js (pure, tested), api.js, send.css
 ```
 
-Get there from **Settings → Launch Streak Send** in the task app (muted green,
-under Launch Streak notes) or from the gear in Streak Notes. The gear in Send
-has the way back.
+Until 2026-11 Send was a third app with its own `send-frontend` container at
+`/send/`. That address now redirects to `/?send`, which opens the task app
+with the panel open (so does **Launch Streak Send** in Streak Notes).
+
+The panel is mounted with the task app and stays mounted while closed: the
+chat loads with the page, and a draft or an upload in flight survives closing
+it. It polls only while open, and refreshes the moment it is opened. On a
+phone it fills the screen above the dock; on a desktop it is a 380 px message
+window hung above the dock in the bottom-right corner, which an outside click
+leaves open (× or Escape inside it closes it).
 
 ## What it does
 
@@ -33,15 +42,14 @@ has the way back.
   shown, wrapped if needed, because a truncated name can hide the extension.
   Downloads keep their original name, UTF-8 included.
 - **Sending:** the + button (several files at once is fine), paste a
-  screenshot into the message box, or drop files anywhere on the window.
+  screenshot into the message box, or drop files on the panel.
   Files upload one at a time in the order they were picked, each with a
   progress bar. Enter sends on a desktop (Shift+Enter for a new line). On a
   phone, Return is a new line and the arrow sends.
-- **It stays current.** The list polls every 5 s, so something sent from the
-  phone shows up on an open desktop tab within a few seconds.
+- **It stays current.** While the panel is open the list polls every 5 s, so
+  something sent from the phone shows up on the desktop within a few seconds.
 
-The gear menu holds the other controls: **Launch Streak**,
-**Launch Streak Notes**, **Clear history** (asks first) and
+The gear menu holds the other controls: **Clear history** (asks first) and
 **Change clear time**.
 
 ## Storage and deletion
@@ -135,9 +143,9 @@ cd send && docker compose -f docker-compose.test.yml up --build \
     --abort-on-container-exit --exit-code-from backend-tests
 
 # Frontend — 23 tests (day separators, timestamps, link detection, image
-# sizing, the 200-character rule)
-docker run --rm -v "$PWD/send/frontend":/app -w /app node:20-alpine npx vitest run
+# sizing, the 200-character rule), part of the task frontend's suite
+docker run --rm -v "$PWD/frontend":/app -w /app node:20-alpine npx vitest run src/send
 ```
 
-The frontend keeps everything it can test in `src/chat.js`, which is pure: no
-DOM, no network.
+The panel keeps everything it can test in `frontend/src/send/chat.js`, which
+is pure: no DOM, no network.

@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from 'react'
 // so moving between them is a plain navigation — no second login, no token to
 // hand over.
 const STREAK_URL = '/'
-const SEND_URL = '/send/'
+// Streak Send is a panel inside the task app now; ?send opens it.
+const SEND_URL = '/?send'
 
 export default function Topbar({ title, sidebarOpen, onToggleSidebar, saving }) {
   const [open, setOpen] = useState(false)

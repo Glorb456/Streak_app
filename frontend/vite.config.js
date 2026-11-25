@@ -10,7 +10,9 @@ export default defineConfig({
   plugins: [react()],
   define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
   server: {
+    // Dev only. Longest prefix first: Send's API is its own uvicorn.
     proxy: {
+      '/api/send': 'http://localhost:8002',
       '/api': 'http://localhost:8000',
     },
   },
