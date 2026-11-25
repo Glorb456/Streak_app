@@ -1508,6 +1508,53 @@ body {
   resize: vertical;
 }
 
+/* ---------- error toast (components/ErrorToast.jsx) ----------
+   The single place a failure is reported. At the top, clear of the dock and
+   of a modal's action row; above everything, the tour included, since an
+   error can arrive behind any of them. */
+.error-toast {
+  position: fixed;
+  z-index: 300;
+  top: calc(12px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(520px, calc(100vw - 24px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 8px 9px 14px;
+  border: 1px solid #7a2c2c;
+  border-radius: 10px;
+  background: #3a1d1d;
+  color: #ffdada;
+  font-size: 14px;
+  line-height: 1.35;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+.error-toast-msg { min-width: 0; overflow-wrap: anywhere; }
+.error-toast-count {
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 12px;
+  font-weight: 600;
+}
+.error-toast button {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.error-toast button:hover { background: rgba(255, 255, 255, 0.1); }
+
 /* ---------- first-run tour ---------- */
 .tour-backdrop {
   position: fixed;

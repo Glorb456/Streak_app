@@ -17,6 +17,8 @@ import SendPanel from './send/SendPanel.jsx'
 import ConflictsModal from './components/ConflictsModal.jsx'
 import Onboarding, { needsOnboarding, markOnboarded } from './components/Onboarding.jsx'
 import Haptic from './components/Haptic.jsx'
+import ErrorToast from './components/ErrorToast.jsx'
+import { notifyError } from './notify.js'
 
 // True once, for a page opened at /?send (where the retired /send/ address
 // now redirects). The query is dropped straight away so a reload, or the URL
@@ -172,7 +174,7 @@ export default function App() {
       const updated = await api.updateTask(task.id, data)
       setTasks((ts) => ts.map((t) => (t.id === task.id ? updated : t)))
     } catch (e) {
-      alert(`Saving failed: ${e.message}`)
+      notifyError(`Saving failed: ${e.message}`)
       syncAll()
     }
   }
@@ -191,20 +193,24 @@ export default function App() {
       setModal(null)
     } catch (e) {
       // Leave the modal open so the typed task isn't silently lost.
-      alert(`Saving failed: ${e.message}`)
+      notifyError(`Saving failed: ${e.message}`)
       syncAll()
     }
   }
 
+  // Resolves to whether the task is gone, so the modal can re-arm its Delete
+  // button (and its live edits) after a failure.
   const removeTask = async (task) => {
     try {
       await api.deleteTask(task.id)
       setTasks((ts) => ts.filter((t) => t.id !== task.id))
       setModal(null)
+      return true
     } catch (e) {
       // Leave the modal open so it's clear the task survived.
-      alert(`Delete failed: ${e.message}`)
+      notifyError(`Delete failed: ${e.message}`)
       syncAll()
+      return false
     }
   }
 
@@ -273,7 +279,7 @@ export default function App() {
       const fresh = new Map(day.map((t) => [t.id, t]))
       setTasks((ts) => ts.map((t) => fresh.get(t.id) ?? t))
     } catch (e) {
-      alert(`Reordering failed: ${e.message}`)
+      notifyError(`Reordering failed: ${e.message}`)
       syncAll()
     }
   }
@@ -282,7 +288,7 @@ export default function App() {
     const next = hideDone ? '0' : '1'
     setSettings((s) => ({ ...s, hide_completed: next }))
     try { await api.setSetting('hide_completed', next) }
-    catch (e) { alert(`Saving failed: ${e.message}`); syncAll() }
+    catch (e) { notifyError(`Saving failed: ${e.message}`); syncAll() }
   }
 
   // Keep the iOS status bar (and Android task switcher) in step with the
@@ -413,11 +419,9 @@ export default function App() {
       />
       {/* Always mounted: Send loads with the page, so opening it is instant,
           and a draft or an upload survives closing it. */}
-      <SendPanel
-        open={dockPanel === 'send'}
-        onClose={closeDockPanel}
-        onError={(message) => alert(message)}
-      />
+      <SendPanel open={dockPanel === 'send'} onClose={closeDockPanel} />
+
+      <ErrorToast />
 
       {conflictsOpen && (
         <ConflictsModal

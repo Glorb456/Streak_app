@@ -4,6 +4,7 @@ import { buildRows, isInlineImage, isLongText, retentionLabel } from './chat.js'
 import Composer from './Composer.jsx'
 import Message from './Message.jsx'
 import SendHeader from './SendHeader.jsx'
+import { notifyError } from '../notify.js'
 import './send.css'
 
 // Streak Send, as a panel inside the task app rather than an app of its own.
@@ -40,7 +41,7 @@ function measure(url) {
 let tempSeq = 0
 const tempId = () => `pending-${++tempSeq}`
 
-export default function SendPanel({ open, onClose, onError }) {
+export default function SendPanel({ open, onClose }) {
   const [items, setItems] = useState([])
   const [pending, setPending] = useState([])
   const [retentionDays, setRetentionDays] = useState(7)
@@ -116,7 +117,7 @@ export default function SendPanel({ open, onClose, onError }) {
     try {
       addItem(await api.sendText(text))
     } catch (e) {
-      onError(`Sending failed: ${e.message}`)
+      notifyError(`Sending failed: ${e.message}`)
       throw e
     } finally {
       dropPending(id)
@@ -132,7 +133,7 @@ export default function SendPanel({ open, onClose, onError }) {
       addItem(item)
     } catch (e) {
       if (preview) URL.revokeObjectURL(preview)
-      onError(`Couldn't send ${file.name || 'that file'}: ${e.message}`)
+      notifyError(`Couldn't send ${file.name || 'that file'}: ${e.message}`)
     } finally {
       dropPending(id)
     }
@@ -163,7 +164,7 @@ export default function SendPanel({ open, onClose, onError }) {
     try {
       await api.clear()
     } catch (e) {
-      onError(`Clearing failed: ${e.message}`)
+      notifyError(`Clearing failed: ${e.message}`)
     }
     previews.current.forEach((url) => URL.revokeObjectURL(url))
     previews.current.clear()
@@ -176,7 +177,7 @@ export default function SendPanel({ open, onClose, onError }) {
       const r = await api.setRetention(days)
       setRetentionDays(r.retention_days)
     } catch (e) {
-      onError(`Saving failed: ${e.message}`)
+      notifyError(`Saving failed: ${e.message}`)
     }
     await refresh()
   }

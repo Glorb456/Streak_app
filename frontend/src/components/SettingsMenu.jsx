@@ -3,6 +3,7 @@ import { api } from '../api.js'
 import { DAY_NAMES, EVERY_DAY, todayIso } from '../dates.js'
 import { STREAK_VIEWER_KEY, streakViewerHidden } from '../streaks.js'
 import Haptic from './Haptic.jsx'
+import { notifyError } from '../notify.js'
 
 // Mon-first initials for the weekday toggles. Tue/Thu and Sat/Sun collide, so
 // the full name rides along in each button's title.
@@ -45,7 +46,7 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
   // Run an API call, refresh app state, and surface failures instead of
   // silently doing nothing.
   const call = async (fn) => {
-    try { await fn() } catch (e) { alert(`Saving failed: ${e.message}`) }
+    try { await fn() } catch (e) { notifyError(`Saving failed: ${e.message}`) }
     onChanged()
   }
 

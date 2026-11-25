@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { api } from '../api.js'
 import Haptic from './Haptic.jsx'
+import { notifyError } from '../notify.js'
 
 // Bare-bones sync-conflict resolver. A conflict means two nodes edited the
 // same thing while apart; the newer version already won and the app kept
@@ -30,7 +31,7 @@ export default function ConflictsModal({ onClose, onChanged }) {
 
   const load = useCallback(async () => {
     try { setConflicts(await api.syncConflicts()) }
-    catch (e) { alert(`Loading conflicts failed: ${e.message}`); onClose() }
+    catch (e) { notifyError(`Loading conflicts failed: ${e.message}`); onClose() }
   }, [onClose])
 
   useEffect(() => { load() }, [load])
@@ -41,7 +42,7 @@ export default function ConflictsModal({ onClose, onChanged }) {
       setConflicts((cs) => cs.filter((c) => c.id !== id))
       onChanged()
     } catch (e) {
-      alert(`Resolving failed: ${e.message}`)
+      notifyError(`Resolving failed: ${e.message}`)
     }
   }
 

@@ -1791,3 +1791,40 @@ notes (LinkedIn-DM style).
   composer collapsing to 0 px, because it was measured while hidden (fixed).
 - Not checked on a real iPhone. In particular, iOS still pans the visual
   viewport for the keyboard instead of resizing it.
+
+# 2026-11-25 — One error popup instead of a pile of them
+
+Asked for: on a slow connection, adding or deleting a task showed the same
+error many times. Show a single error popup instead.
+
+Cause: every failure was a blocking `alert()`. When Delete appears to do
+nothing, it gets tapped again. Each tap sent its own DELETE, each of those
+failed on its own, and the alerts queued, so dismissing one brought up the
+next. Live edits did the same thing: one task edit saves on blur, on commit
+and again on close, and each failed save raised its own alert.
+
+- **`notify.js` + `components/ErrorToast.jsx`**: `notifyError(message)` goes
+  to one non-blocking toast at the top of the screen. The same message again
+  only bumps a `×N` counter, and a different message replaces it. Every new
+  error restarts a 6 s dismiss timer, and × closes it. With no toast mounted,
+  it falls back to `console.error`. Every `alert()` in the app now goes
+  through it: App (save, live edit, delete, reorder, hide done), the settings
+  menu, the conflicts modal and the Send panel. `confirm()` prompts are
+  deliberate and stay.
+- **Delete guard** (`TaskModal.jsx`): only one delete can be in flight. App's
+  `removeTask` now resolves to whether the task is gone, and a failure re-arms
+  the button. It also re-enables the live edits that `deleting` suspends;
+  before this, a failed delete left them off until the modal closed.
+
+## Verification
+
+- 148 unit tests (5 new in `notify.test.js`). The build is clean.
+- 18 Playwright checks, Chromium + WebKit, on a phone, with task writes stubbed
+  to fail after 300 ms:
+  - Four quick Delete taps send one DELETE.
+  - No dialogs, and exactly one toast.
+  - A retry after the failure sends again, and the toast reads `×2`.
+  - A failed edit and close still leaves one toast.
+  - A failed add keeps the modal open, sends one POST and shows one toast.
+  - The toast sits at the top and × dismisses it.
+- All 52 layout checks from the previous entry still pass.

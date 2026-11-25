@@ -240,6 +240,17 @@ export default function TaskModal({ modal, categories, onSave, onLive, onDelete,
     onClose()
   }
 
+  // One delete in flight at a time: on a slow connection Delete looks dead
+  // and gets tapped again, and every extra tap was another DELETE (and, when
+  // they failed, another error). A failed delete re-arms the button and the
+  // live edits that `deleting` suspends.
+  const remove = async () => {
+    if (deleting.current) return
+    deleting.current = true
+    const gone = await onDelete(editing)
+    if (!gone) deleting.current = false
+  }
+
   // Escape is the primary button: Close for an existing task (edits are live,
   // so this is the same applyLive-then-dismiss), Save for a new one.
   //
@@ -375,7 +386,7 @@ export default function TaskModal({ modal, categories, onSave, onLive, onDelete,
             <button
               className="danger"
               onMouseDown={keepFocus}
-              onClick={() => { deleting.current = true; onDelete(editing) }}
+              onClick={remove}
             >
               Delete
               <Haptic kind="warning" />
