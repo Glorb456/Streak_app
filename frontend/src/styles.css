@@ -570,8 +570,13 @@ body {
   max-height: none;
   flex: 0 1 auto; /* size to content, but yield when the modal hits max-height */
 }
-.modal.notes-expanded .modal-props,
-.modal.notes-expanded .mini-cal { display: none; }
+/* One column only. The wide layout (>=820px) puts these in their own column
+   beside the notes, which is meant to stay put while the notes are edited;
+   left unscoped, this rule emptied that column on every notes focus. */
+@media (max-width: 819px) {
+  .modal.notes-expanded .modal-props,
+  .modal.notes-expanded .mini-cal { display: none; }
+}
 .notes-toolbar {
   display: flex;
   justify-content: space-between;

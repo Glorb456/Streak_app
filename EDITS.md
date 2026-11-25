@@ -1828,3 +1828,22 @@ and again on close, and each failed save raised its own alert.
   - A failed add keeps the modal open, sends one POST and shows one toast.
   - The toast sits at the top and × dismisses it.
 - All 52 layout checks from the previous entry still pass.
+
+# 2026-11-25 — Task modal: the right-hand column stays while notes are edited
+
+Asked for: editing a task's notes should not make the right info bar
+disappear.
+
+Cause: the single-column rule that hides the category/deadline rows and the
+mini calendar while the notes have focus (`.modal.notes-expanded …
+{ display: none }`) was never scoped to the narrow layout. So in the wide
+modal (≥820px), focusing the notes emptied the right column, even though that
+column exists precisely so the pickers stay put beside the notes. Moved the
+rule into `@media (max-width: 819px)`. Phones and narrow windows still expand
+the notes over the pickers as before.
+
+## Verification
+
+- 6 Playwright checks (Chromium + WebKit): at 1280 and 900 px both pickers
+  stay visible with the notes focused and typed in. At 390 px they still hide.
+  All 70 earlier checks still pass, and the build is clean.
