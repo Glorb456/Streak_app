@@ -177,6 +177,14 @@ body {
 /* The second destination, directly under the first and sharing its divider;
    Streak Send's own muted green, as the line above is Streak Notes' violet. */
 .dropdown button.launch-send { color: #8fbc9c; }
+/* Small grey footer under the last destination: the release number. */
+.settings-version {
+  padding: 2px 10px 2px;
+  font-size: 11px;
+  color: #777;
+  text-align: right;
+  user-select: text;
+}
 .panel-title { font-weight: 600; padding: 6px 10px; font-size: 13px; color: #aaa; }
 .panel-row {
   display: flex;
@@ -1677,6 +1685,17 @@ body {
    already is, through its own label; these are the ones that aren't. */
 .task-card,
 .day-list-item .drag-handle { position: relative; }
+/* A forgiving hitbox for a task's done circle: a square a few px bigger than
+   the circle, still short of the row's edges. The label is the button's own
+   child, so a tap anywhere in it both toggles (the click bubbles to the
+   button) and ticks. Insets count from the padding box, inside the 2px border.
+   Desktop card: the circle sits 6px in from the card's left and top, so 3px
+   past its border leaves ~3px of card on those sides and stays inside the 6px
+   gap before the text. Phone row: 12px padding, 10px gap and a 54px row, so
+   8px past the border leaves 4px to the left edge, ~9px above and below, and
+   2px before the text. */
+.task-card .check-circle > .haptic { inset: -5px; border-radius: 3px; }
+.day-list-item .check-circle > .haptic { inset: -10px; border-radius: 6px; }
 
 /* ---------- cyberpunk skin ----------------------------------------------
    Toggled from settings (cyberpunk_skin = '1'), applied as a class on .app so

@@ -13,6 +13,9 @@ const DAY_LETTERS = DAY_NAMES.map((d) => d[0])
 // what lets the two apps share one authorization state.
 const NOTES_URL = '/notes/'
 
+// Stamped in from package.json by vite.config.js; absent under the test runner.
+const VERSION = typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSION__
+
 // Streak emoji in the top right with the current streak count on top;
 // dropdown offers category colors, daily tasks + colors, background color,
 // and the streak emoji itself.
@@ -138,6 +141,7 @@ export default function SettingsMenu({ categories, dailyTasks, settings, streak,
             Open Streak Send
             <Haptic />
           </button>
+          <div className="settings-version">Version {VERSION}</div>
         </div>
       )}
 
