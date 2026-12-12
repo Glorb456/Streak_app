@@ -108,6 +108,26 @@ services:
       # the checkout to gitignore, no uid to match.
       - streak_send:/data
 
+  # Read-only MCP server: lets Claude (Duet, or any Claude app with a custom
+  # connector) read the tasks, habits and notes on this node. See mcp/README.md.
+  # Off unless .env says COMPOSE_PROFILES=mcp: without the profile compose
+  # neither builds nor starts it, so other nodes never notice it exists.
+  # Enable it on the host only, which is the copy every other node syncs to.
+  mcp:
+    build: ./mcp
+    profiles: ["mcp"]
+    restart: unless-stopped
+    environment:
+      # The key Claude sends. Unset, the server answers every request with 403.
+      MCP_TOKEN: ${MCP_TOKEN:-}
+      # IANA name; decides which day "today" is. Unset = UTC.
+      MCP_TIMEZONE: ${MCP_TIMEZONE:-}
+      TASKS_INTERNAL_URL: http://backend:8000
+      NOTES_INTERNAL_URL: http://notes-backend:8000
+    depends_on:
+      - backend
+      - notes-backend
+
   # Public path only: Tailscale Funnel -> here -> frontend. Funnel is anonymous,
   # so this is what restricts access to a single Google account. The LAN path
   # (frontend :3000 above) bypasses it and stays unauthenticated on purpose.
@@ -174,6 +194,10 @@ services:
       # endpoints stay behind Google like every other /api route.
       - --skip-auth-route=^/api/sync/peer/
       - --skip-auth-route=^/api/notes/sync/
+      # Claude's servers hold no Google cookie either; the MCP server checks its
+      # own key (MCP_TOKEN). Exactly this one path, so nothing else under /api
+      # is opened up.
+      - --skip-auth-route=^/api/mcp$$
     volumes:
       - ./authenticated-emails.txt:/etc/oauth2-proxy/emails.txt:ro
     # Loopback only: reachable by the host's tailscaled, not by the LAN.

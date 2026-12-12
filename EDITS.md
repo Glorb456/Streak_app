@@ -1952,3 +1952,32 @@ over everything below it. The dock was half hidden. It's reverted:
 - Neither browser can reproduce the short viewport (nor emulate
   `display-mode: standalone` in Playwright 1.49's Chromium), so whether the
   gap is gone can only be seen on the phone.
+
+# 2026-12-12 — MCP server: Claude can read the host's data
+
+A new opt-in container, `mcp/`, so Claude Duet (and any Claude app with a custom
+connector) can read tasks, habits and notes from the host. Setup and design are
+in `mcp/README.md`.
+
+- **Read-only, through the existing APIs.** Six tools over GET requests to
+  `backend` and `notes-backend`. No database credentials, no write path, and the
+  streak is still computed in one place. Streak Send is left out.
+- **Access:** `/api/mcp` skips oauth2-proxy's Google login (Claude's servers have
+  no cookie) and needs `MCP_TOKEN`, as `X-API-Key` or a bearer token. Unset, it
+  answers 403. Claude connectors can send a fixed key, so there is no OAuth
+  server.
+- **Update path:** the service is behind the compose profile `mcp`, so nodes that
+  don't ask for it neither build nor start it. nginx resolves its name per
+  request, so a missing container can't stop the frontend. New `.env` names:
+  `MCP_TOKEN` and `MCP_TIMEZONE`, both defaulted. `docker-compose.mirror.yml`
+  needed no change.
+
+## Verification
+
+- 26 new end-to-end tests against the real backends and a throwaway Postgres.
+- The real `docker-compose.yml` as a scratch project: without the profile the app
+  runs and `/api/mcp` is 502; with it, both headers work through nginx and through
+  oauth2-proxy, no key is 401, and the key opens no other `/api` route.
+- `docker compose config` under Compose 2.24.6, with and without the profile.
+- **Not verified:** the live deployment, the Funnel, and adding the connector in
+  Claude itself.

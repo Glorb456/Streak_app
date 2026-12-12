@@ -10,7 +10,7 @@ Note: the live deployment on this machine runs **from this checkout** — compos
 
 The git remote is `github.com/Glorb456/Streak_app.git`. That matters beyond hosting: the companion app clones *that URL* to install a node, so a change only reaches other machines once it is pushed.
 
-There are four long-form READMEs worth reading before a big change in their area: `README.md` (task app + operations + backup ladder), `notes/README.md` (Streak Notes, including the drawing engine), `send/README.md` (Streak Send: storage, retention, limits, API), `companion/README.md` (Electron shell, installation, Docker setup per OS).
+There are five long-form READMEs worth reading before a big change in their area: `README.md` (task app + operations + backup ladder), `notes/README.md` (Streak Notes, including the drawing engine), `send/README.md` (Streak Send: storage, retention, limits, API), `mcp/README.md` (the Claude connector: access, tools, turning it on), `companion/README.md` (Electron shell, installation, Docker setup per OS).
 
 ## Commands
 
@@ -48,6 +48,11 @@ cd notes && docker compose -f docker-compose.test.yml up --build \
 cd send && docker compose -f docker-compose.test.yml up --build \
     --abort-on-container-exit --exit-code-from backend-tests
 
+# MCP server tests — 26 tests, end to end: the real server in front of the real
+# task and notes backends; must run from mcp/
+cd mcp && docker compose -f docker-compose.test.yml up --build \
+    --abort-on-container-exit --exit-code-from mcp-tests
+
 # Companion unit tests — 12 tests (.env per role, update + release checks, host probe).
 # No Docker or Electron needed; stack.js is plain node.
 docker run --rm -v "$PWD/companion":/app -w /app node:20-alpine node --test test/
@@ -69,16 +74,17 @@ Two frontends and three APIs, one origin:
 /api/notes/  notes/backend/   FastAPI over plain files in notes/notebook/ — NO database
 /send/       (redirect)       302 → /?send, which opens the Send panel in the task app
 /api/send/   send/backend/    FastAPI over plain files in the streak_send volume — NO database
+/api/mcp     mcp/             Read-only MCP server for Claude; opt-in (COMPOSE_PROFILES=mcp)
 ```
 
-`frontend/nginx.conf` is the single router. nginx matches the longest prefix, so `location /api/notes/` and `/api/send/` win over `/api/` without any app knowing about the others, and `location /notes/` proxies with a trailing slash so that container serves ordinary root-relative paths (its Vite `base` is `/notes/` to match). Send had its own `send-frontend` container the same way until 2026-11; nodes that pulled past that may still have it running as an orphan (`docker compose up -d --remove-orphans` drops it). `absolute_redirect off` keeps the bare `/notes` → `/notes/` redirects relative. An absolute one is built from the container's own `http://…:80` and dropped `:3000` and the Funnel's https. **Every compose file that builds `./frontend` must define every upstream nginx.conf names** (`docker-compose.mirror.yml` included), because nginx refuses to start when a `proxy_pass` host doesn't resolve.
+`frontend/nginx.conf` is the single router. nginx matches the longest prefix, so `location /api/notes/` and `/api/send/` win over `/api/` without any app knowing about the others, and `location /notes/` proxies with a trailing slash so that container serves ordinary root-relative paths (its Vite `base` is `/notes/` to match). Send had its own `send-frontend` container the same way until 2026-11; nodes that pulled past that may still have it running as an orphan (`docker compose up -d --remove-orphans` drops it). `absolute_redirect off` keeps the bare `/notes` → `/notes/` redirects relative. An absolute one is built from the container's own `http://…:80` and dropped `:3000` and the Funnel's https. **Every compose file that builds `./frontend` must define every upstream nginx.conf names** (`docker-compose.mirror.yml` included), because nginx refuses to start when a `proxy_pass` host doesn't resolve. The one exception is `/api/mcp`: its host sits in a variable, resolved per request, so a node without the `mcp` container just answers 502 there.
 
 **Two access paths, and only one of them is authenticated:**
 
 - `frontend` publishes `3000:80` on every interface. That LAN path bypasses oauth2-proxy entirely and is unauthenticated **on purpose** (docker-compose.yml says so). Anything reachable at `:3000` is reachable by anyone on the wifi. The mapping is `${FRONTEND_PUBLISH:-3000}:80`: a standalone companion node writes `FRONTEND_PUBLISH=127.0.0.1:3000`, so only that machine can open it.
 - `oauth2-proxy` binds `127.0.0.1:4180` — loopback only, reachable by the host's `tailscaled` and nothing else. Tailscale Funnel → 4180 → frontend is the public path, and that is where the single-Google-account restriction lives (`authenticated-emails.txt`). Its `.env.oauth` is `required: false` and `deploy.replicas` is `${OAUTH_PROXY_REPLICAS:-1}`: the companion writes 0 for a standalone node and for any node without `.env.oauth`, where the proxy could only crash-loop (and Docker would create `authenticated-emails.txt` as a root-owned directory). Unset, both defaults resolve to exactly the old config — the live host's `docker compose config` differs only by `replicas: 1`.
 
-`--api-route=^/api` makes oauth2-proxy answer an expired session under `/api` with a 401 instead of Google login HTML — which is why `/api/notes/` deliberately sits under `/api`, so both clients' polls get a parseable 401 rather than a login page. Routes oauth2-proxy skips: `/api/sync/peer/` and `/api/notes/sync/` (machine sync — they enforce the pre-shared `X-Sync-Token` themselves and 403 when `SYNC_TOKEN` is unset), plus `manifest.webmanifest`, `/icons/`, `favicon.ico` and `apple-touch-icon.png` (iOS fetches the home-screen icon from contexts that carry no session cookie), and `/sw.js`. That last one is load-bearing: with `--skip-provider-button`, **every unauthenticated non-API request starts a login and sets a CSRF cookie**, and the browser re-fetches the service-worker script after every navigation — so while it sat behind auth, the update check fired ~2 s into each phone login, replaced that login's CSRF cookie, and every callback 403'd "CSRF token mismatch". `--cookie-csrf-per-request` (capped by `--cookie-csrf-per-request-limit=10`) is the second guard: each login attempt gets its own cookie, so no stray request can clobber one in flight. Anything new the browser fetches on its own while logged out belongs in the skip list too. Sessions are 30 days with refresh deliberately off — Google expires refresh tokens after 7 days while the OAuth app is in "Testing".
+`--api-route=^/api` makes oauth2-proxy answer an expired session under `/api` with a 401 instead of Google login HTML — which is why `/api/notes/` deliberately sits under `/api`, so both clients' polls get a parseable 401 rather than a login page. Routes oauth2-proxy skips: `/api/sync/peer/` and `/api/notes/sync/` (machine sync — they enforce the pre-shared `X-Sync-Token` themselves and 403 when `SYNC_TOKEN` is unset), exactly `/api/mcp` (same contract with `MCP_TOKEN`), plus `manifest.webmanifest`, `/icons/`, `favicon.ico` and `apple-touch-icon.png` (iOS fetches the home-screen icon from contexts that carry no session cookie), and `/sw.js`. That last one is load-bearing: with `--skip-provider-button`, **every unauthenticated non-API request starts a login and sets a CSRF cookie**, and the browser re-fetches the service-worker script after every navigation — so while it sat behind auth, the update check fired ~2 s into each phone login, replaced that login's CSRF cookie, and every callback 403'd "CSRF token mismatch". `--cookie-csrf-per-request` (capped by `--cookie-csrf-per-request-limit=10`) is the second guard: each login attempt gets its own cookie, so no stray request can clobber one in flight. Anything new the browser fetches on its own while logged out belongs in the skip list too. Sessions are 30 days with refresh deliberately off — Google expires refresh tokens after 7 days while the OAuth app is in "Testing".
 
 `docker-compose.mirror.yml` is a complete second stack (project `streak_mirror`, port 3100, oauth2-proxy on 4181) for a buddy hosting *someone else's* data: the owner supplies the OAuth env and email allowlist, so the buddy runs the service but cannot log into it.
 
@@ -151,3 +157,14 @@ A chat with only one participant: every item is "sent" and sits on the right. Al
 - Inline images are decided by **magic bytes** (PNG/JPEG/GIF/WebP/AVIF; never SVG or HEIC). Everything else is served as an attachment with `nosniff` + `CSP: sandbox`, even when the request asks for `inline`.
 - Retention defaults to 7 days (1–365) and is stored in `settings.json`, which is the only file Clear history keeps. Expired items are swept on every list and every 10 min by the lifespan task. Shortening the clear time deletes past-limit items immediately, and the client confirms the count first.
 - The UI is the task app's Send panel (`frontend/src/send/`, see the frontend conventions above). `chat.js` there is the pure, tested part (rows, day labels, linkify, `fitImage`). The poll is 5 s, only while the panel is open, and skips hidden tabs. Uploads are serialised through one promise queue so picked files land in the order picked.
+
+### MCP server (`mcp/`)
+
+Lets Claude (Duet, claude.ai, Claude Code) read this node through a custom connector. `app/server.py` holds the tools, `app/shape.py` the pure row-to-answer functions, `app/streak.py` the HTTP client, `app/main.py` the key check.
+
+- **Read-only by construction**: `streak.py` has a single `_get` and no way to send anything else. It reads the task and notes APIs, not Postgres or the notebook directory, so it holds no database password and never re-implements the streak or path rules. A write tool would be a deliberate change to that, not an addition to the list.
+- The key check is all that stands between the public Funnel URL and the data, since oauth2-proxy skips this path. Keep the skip pattern anchored to exactly `/api/mcp`.
+- Opt-in through a compose profile, so companion nodes neither build nor run it. Run it on the host only. Streak Send is left out on purpose: its "Clear history deletes the only copy" would stop being true.
+- `today` comes from `MCP_TIMEZONE`, because there is no browser to send a local date.
+- The tests run against the real backends, so changing a response shape that `server.py` reads fails them. Tool descriptions are what Claude picks tools by: keep them accurate when behaviour changes.
+- It uses MCP SDK 2.x (`MCPServer`); most examples online are for 1.x (`FastMCP`), which no longer imports.

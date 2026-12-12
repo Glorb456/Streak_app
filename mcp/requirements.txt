@@ -1,0 +1,4 @@
+mcp==2.3.0
+# The MCP SDK's own HTTP library; pinned here because app/streak.py uses it too.
+httpx2==2.18.1
+uvicorn==0.56.0
