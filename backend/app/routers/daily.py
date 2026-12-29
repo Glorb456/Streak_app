@@ -1,9 +1,8 @@
 import datetime as dt
 
-import asyncpg
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
-from .. import db
+from .. import db, history
 from ..schemas import DailyCompletion, DailyTask, DailyTaskIn
 
 router = APIRouter(tags=["daily"])
@@ -29,13 +28,20 @@ async def list_completions(start: dt.date, end: dt.date):
 
 
 @router.put("/daily/completions", response_model=DailyCompletion)
-async def set_completion(body: DailyCompletion):
-    try:
-        row = await db.pool().fetchrow(
+async def set_completion(body: DailyCompletion, source: str = Depends(history.source)):
+    async with history.transaction() as conn:
+        was = await conn.fetchrow(
+            db.sql("daily_completions_get"), body.daily_task_id, body.day
+        )
+        if was is None:
+            raise HTTPException(404, "daily task not found")
+        row = await conn.fetchrow(
             db.sql("daily_completions_set"), body.daily_task_id, body.day, body.completed
         )
-    except asyncpg.ForeignKeyViolationError:
-        raise HTTPException(404, "daily task not found")
+        await history.record(conn, source, "habit", [{
+            "id": body.daily_task_id, "day": body.day.isoformat(),
+            "before": was["completed"], "after": body.completed,
+        }])
     return dict(row)
 
 

@@ -18,7 +18,8 @@ import ConflictsModal from './components/ConflictsModal.jsx'
 import Onboarding, { needsOnboarding, markOnboarded } from './components/Onboarding.jsx'
 import Haptic from './components/Haptic.jsx'
 import ErrorToast from './components/ErrorToast.jsx'
-import { notifyError } from './notify.js'
+import { notifyError, notifyInfo } from './notify.js'
+import { describeRefusal, describeStep, undoKey } from './undo.js'
 
 // True once, for a page opened at /?send (where the retired /send/ address
 // now redirects). The query is dropped straight away so a reload, or the URL
@@ -202,9 +203,15 @@ export default function App() {
   // button (and its live edits) after a failure.
   const removeTask = async (task) => {
     try {
-      await api.deleteTask(task.id)
+      const gone = await api.deleteTask(task.id)
       setTasks((ts) => ts.filter((t) => t.id !== task.id))
       setModal(null)
+      // The one way back on a phone, which has no Ctrl+Z.
+      if (gone?.change) {
+        notifyInfo(`Deleted “${task.description.trim() || 'Untitled'}”`, {
+          label: 'Undo', run: () => stepHistory('undo', gone.change),
+        })
+      }
       return true
     } catch (e) {
       // Leave the modal open so it's clear the task survived.
@@ -213,6 +220,36 @@ export default function App() {
       return false
     }
   }
+
+  // Undo or redo on the server, then re-read everything: the change may be on
+  // any day, or be a daily tick that moves the streak. The toast says what
+  // changed, since it can be off screen or have come from another device.
+  const stepHistory = async (action, entry) => {
+    try {
+      const done = await api[action](entry)
+      notifyInfo(describeStep(action, done), action === 'undo'
+        ? { label: 'Redo', run: () => stepHistory('redo') }
+        : { label: 'Undo', run: () => stepHistory('undo') })
+    } catch (e) {
+      const refusal = describeRefusal(action, e.status)
+      if (refusal) notifyInfo(refusal)
+      else notifyError(`${action === 'undo' ? 'Undo' : 'Redo'} failed: ${e.message}`)
+    }
+    syncRef.current()
+  }
+
+  // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z. Off while something is open over the
+  // calendar: the task popup would go on to save its own copy over the undo.
+  useEffect(() => {
+    const onKey = (e) => {
+      const action = undoKey(e)
+      if (!action || modal || dragging || conflictsOpen || showTour) return
+      e.preventDefault()
+      stepHistory(action)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
 
   const shiftMonth = (delta) => {
     const d = new Date(year, month + delta, 1)

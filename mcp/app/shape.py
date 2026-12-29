@@ -1,6 +1,6 @@
 """Pure functions that turn API rows into what a model should read.
 
-Names instead of ids, weekday names instead of a bitmask, and empty fields left
+Names instead of ids (except a task's own, which the write tools take), weekday names instead of a bitmask, and empty fields left
 out: every key returned here costs the reader tokens.
 """
 import datetime as dt
@@ -9,7 +9,10 @@ DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 def task(row: dict, categories: dict[int, str]) -> dict:
-    out = {"date": row["due_date"], "task": row["description"], "done": row["done"]}
+    out = {
+        "id": row["id"], "date": row["due_date"],
+        "task": row["description"], "done": row["done"],
+    }
     if row["category_id"] in categories:
         out["category"] = categories[row["category_id"]]
     if row["notes"].strip():

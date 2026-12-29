@@ -1,4 +1,4 @@
-"""Who gets in, and that all they can change is adding a task."""
+"""Who gets in, and which tools are marked as changing something."""
 import asyncio
 
 import httpx2
@@ -57,15 +57,15 @@ def test_no_key_configured_refuses_everything():
     assert asyncio.run(go({"X-API-Key": ""})) == 403
 
 
-def test_only_create_task_is_marked_as_a_write():
+def test_tools_that_change_something_are_marked():
     tools = with_client(lambda c: c.list_tools()).tools
     assert {t.name for t in tools} == {
         "get_overview", "list_tasks", "get_habits", "list_notes", "read_note", "search",
-        "create_task",
+        "create_task", "update_task", "delete_task", "undo",
     }
     for t in tools:
-        reads = t.name != "create_task"
-        assert t.annotations.read_only_hint is reads, t.name
-        assert t.annotations.idempotent_hint is reads, t.name
-        assert t.annotations.destructive_hint is False, t.name
+        a = t.annotations
+        assert a.read_only_hint is (t.name != "undo" and not t.name.endswith("e_task")), t.name
+        assert a.destructive_hint is (t.name in ("update_task", "delete_task", "undo")), t.name
+        assert a.idempotent_hint is (t.name not in ("create_task", "undo")), t.name
         assert t.description and t.title

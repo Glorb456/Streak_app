@@ -16,6 +16,14 @@ describe('mergeToast', () => {
     const t = mergeToast(mergeToast(null, 'a', 1), 'b', 2)
     expect(t).toEqual({ message: 'b', count: 1, seq: 2 })
   })
+
+  it('an info message replaces its twin, keeping the newest button', () => {
+    const one = { info: true, action: { label: 'Undo', run: 1 } }
+    const two = { info: true, action: { label: 'Undo', run: 2 } }
+    const t = mergeToast(mergeToast(null, 'Deleted', 1, one), 'Deleted', 2, two)
+    expect(t).toEqual({ message: 'Deleted', count: 1, seq: 2, ...two })
+    expect(mergeToast(t, 'Saving failed', 3)).toEqual({ message: 'Saving failed', count: 1, seq: 3 })
+  })
 })
 
 describe('notifyError', () => {

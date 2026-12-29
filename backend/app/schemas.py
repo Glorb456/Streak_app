@@ -87,3 +87,14 @@ class DailyCompletion(BaseModel):
 class SettingIn(BaseModel):
     key: str
     value: str
+
+
+class HistoryStep(BaseModel):
+    """What an undo or redo just did, so the client can say so."""
+
+    id: int
+    kind: str  # create | update | delete | reorder | habit: the original change
+    source: str  # app | claude: who made it
+    name: str  # the task or daily task; empty for a reorder
+    day: dt.date | None
+    task: Task | None  # as it stands now; None if gone, or not about one task

@@ -1,11 +1,11 @@
-"""Client for the two Streak APIs: reads, plus one write.
+"""Client for the two Streak APIs: reads, plus writes to tasks.
 
-Everything this server knows comes through `_get`. The only thing it can change
-goes through `create_task`, which can add a task and nothing else. There is
-deliberately no general "send" helper, so no tool can edit or delete what is
-already there. Going through the APIs rather than straight to Postgres also
-means there is no database password here and no second copy of the streak rules
-or the notebook's path checks.
+Everything this server knows comes through `_get`. Everything it can change goes
+through `_write`, which only the four functions below it use: three on
+/api/tasks, and an undo that the backend limits to changes made from here. So no
+tool can touch habits, categories, settings or notes. Going through the APIs rather than
+straight to Postgres also means there is no database password here and no second
+copy of the streak rules or the notebook's path checks.
 """
 import asyncio
 import datetime as dt
@@ -16,6 +16,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 TASKS_URL = os.environ.get("TASKS_INTERNAL_URL", "http://backend:8000")
 NOTES_URL = os.environ.get("NOTES_INTERNAL_URL", "http://notes-backend:8000")
+
+# Wide enough to mean "every task".
+FIRST_DAY, LAST_DAY = dt.date(1970, 1, 1), dt.date(9999, 12, 31)
+
+NO_TASK = "No task with that id. Get ids from list_tasks, search or get_overview."
 
 # A search opens every page in the notebook; this many at a time.
 PAGE_READS = 8
@@ -41,26 +46,70 @@ async def tasks(start: dt.date, end: dt.date) -> list[dict]:
     )
 
 
+async def task(task_id: int) -> dict:
+    """One task by id. The API has no such route, so this picks it from the list."""
+    for row in await tasks(FIRST_DAY, LAST_DAY):
+        if row["id"] == task_id:
+            return row
+    raise ToolError(NO_TASK)
+
+
+async def _write(
+    method: str, path: str, body: dict | None = None, *,
+    missing: str = NO_TASK, stale: str = "",
+) -> dict:
+    """The only way to change anything. Never retried: a repeated POST would
+    add a second task, or undo a second change."""
+    try:
+        async with httpx2.AsyncClient(timeout=15) as http:
+            r = await http.request(
+                method, f"{TASKS_URL}/api{path}", json=body,
+                # Files the change as Claude's in the undo history.
+                headers={"X-Streak-Client": "claude"},
+            )
+    except httpx2.HTTPError as e:
+        # A timeout can land after the change was committed.
+        raise ToolError(
+            f"Streak did not confirm the change ({type(e).__name__}). It may still "
+            "have been made: check with list_tasks before trying again."
+        )
+    if r.status_code == 404:
+        raise ToolError(missing)
+    if r.status_code == 409 and stale:
+        raise ToolError(stale)
+    if r.status_code != 200:
+        raise ToolError(f"Streak did not make the change (HTTP {r.status_code}).")
+    return r.json()
+
+
 async def create_task(
     day: dt.date, description: str, notes: str, category_id: int | None
 ) -> dict:
-    """The only write. Never retried: a repeated POST would add a second task."""
-    body = {
+    return await _write("POST", "/tasks", {
         "description": description, "notes": notes,
         "category_id": category_id, "due_date": day.isoformat(),
-    }
-    try:
-        async with httpx2.AsyncClient(timeout=15) as http:
-            r = await http.post(f"{TASKS_URL}/api/tasks", json=body)
-    except httpx2.HTTPError as e:
-        # A timeout can land after the row was committed.
-        raise ToolError(
-            f"Streak did not confirm the task ({type(e).__name__}). It may still "
-            "have been added: check with list_tasks before trying again."
-        )
-    if r.status_code != 200:
-        raise ToolError(f"Streak did not add the task (HTTP {r.status_code}).")
-    return r.json()
+    })
+
+
+async def update_task(row: dict) -> dict:
+    """Save a whole task: the API replaces every field, so pass a full row."""
+    fields = ("description", "notes", "category_id", "due_date", "done")
+    return await _write("PUT", f"/tasks/{row['id']:d}", {f: row[f] for f in fields})
+
+
+async def delete_task(task_id: int) -> None:
+    await _write("DELETE", f"/tasks/{task_id:d}")
+
+
+async def undo() -> dict:
+    return await _write(
+        "POST", "/undo",
+        missing="Nothing to undo: no change made from here in the last day is left.",
+        stale=(
+            "That change can't be undone: the task was changed again since. "
+            "Look at it as it stands, and use update_task if it still needs changing."
+        ),
+    )
 
 
 async def categories() -> dict[int, str]:

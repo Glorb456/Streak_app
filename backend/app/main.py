@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import db, sync as sync_module
-from .routers import categories, daily, settings, sync, tasks
+from .routers import categories, daily, history, settings, sync, tasks
 
 
 @asynccontextmanager
@@ -32,6 +32,7 @@ app.add_middleware(
 app.include_router(categories.router, prefix="/api")
 app.include_router(tasks.router, prefix="/api")
 app.include_router(daily.router, prefix="/api")
+app.include_router(history.router, prefix="/api")
 app.include_router(settings.router, prefix="/api")
 app.include_router(sync.router, prefix="/api")
 

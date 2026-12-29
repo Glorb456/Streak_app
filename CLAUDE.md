@@ -17,7 +17,7 @@ There are five long-form READMEs worth reading before a big change in their area
 There is **no node/npm/python on the host** — use Docker (the `node:20-alpine` image is already cached). Current baselines, all green as of 2026-10-01:
 
 ```bash
-# Task frontend unit tests — 143 tests (dates, task ordering, streak tint + Streak Viewer,
+# Task frontend unit tests — 155 tests (dates, undo keys, task ordering, streak tint + Streak Viewer,
 # notes encoding, sync-menu state machine, haptics, the phone list's peek, and
 # Send's 23 in src/send/: day separators, burst timestamps, linkify, image
 # sizing, the 200-character text rule)
@@ -36,7 +36,7 @@ docker run --rm -v "$PWD/notes/frontend":/app -w /app node:20-alpine npm run bui
 # is needed. If vite/vitest ever goes missing, wrap the command:
 #   sh -c "npm install --no-audit && npm run build"
 
-# Task backend tests — 98 tests, throwaway Postgres, nothing needed locally
+# Task backend tests — 115 tests, throwaway Postgres, nothing needed locally
 docker compose -f docker-compose.test.yml up --build \
     --abort-on-container-exit --exit-code-from backend-tests
 
@@ -48,7 +48,7 @@ cd notes && docker compose -f docker-compose.test.yml up --build \
 cd send && docker compose -f docker-compose.test.yml up --build \
     --abort-on-container-exit --exit-code-from backend-tests
 
-# MCP server tests — 30 tests, end to end: the real server in front of the real
+# MCP server tests — 38 tests, end to end: the real server in front of the real
 # task and notes backends; must run from mcp/
 cd mcp && docker compose -f docker-compose.test.yml up --build \
     --abort-on-container-exit --exit-code-from mcp-tests
@@ -74,7 +74,7 @@ Two frontends and three APIs, one origin:
 /api/notes/  notes/backend/   FastAPI over plain files in notes/notebook/ — NO database
 /send/       (redirect)       302 → /?send, which opens the Send panel in the task app
 /api/send/   send/backend/    FastAPI over plain files in the streak_send volume — NO database
-/api/mcp     mcp/             MCP server for Claude: reads, plus create_task; opt-in (COMPOSE_PROFILES=mcp)
+/api/mcp     mcp/             MCP server for Claude: reads, plus task writes; opt-in (COMPOSE_PROFILES=mcp)
 ```
 
 `frontend/nginx.conf` is the single router. nginx matches the longest prefix, so `location /api/notes/` and `/api/send/` win over `/api/` without any app knowing about the others, and `location /notes/` proxies with a trailing slash so that container serves ordinary root-relative paths (its Vite `base` is `/notes/` to match). Send had its own `send-frontend` container the same way until 2026-11; nodes that pulled past that may still have it running as an orphan (`docker compose up -d --remove-orphans` drops it). `absolute_redirect off` keeps the bare `/notes` → `/notes/` redirects relative. An absolute one is built from the container's own `http://…:80` and dropped `:3000` and the Funnel's https. **Every compose file that builds `./frontend` must define every upstream nginx.conf names** (`docker-compose.mirror.yml` included), because nginx refuses to start when a `proxy_pass` host doesn't resolve. The one exception is `/api/mcp`: its host sits in a variable, resolved per request, so a node without the `mcp` container just answers 502 there.
@@ -99,6 +99,7 @@ Two frontends and three APIs, one origin:
 - The streak endpoint takes the client's local date, so the server timezone is irrelevant. It walks back at most 400 days; a day with nothing scheduled carries the streak through rather than breaking it; today only counts once fully done. `daily_streak_counts.sql` excludes completions recorded on a day the task wasn't scheduled (the endpoint compares counts, so an off-schedule tick would otherwise stand in for a task that really was due), and uses `EXTRACT(ISODOW ...)::int - 1` because `>>` is undefined for numeric on PG14+.
 - Seeding is gated on a `seeded` row in `settings`, not `ON CONFLICT` — names stopped being unique once deletes went soft.
 - Settings are a key/value **string** table; all flags are `'1'`/`'0'`. The live keys are `background_color`, `cyberpunk_skin`, `failover_origins` (a JSON array), `hide_completed`, `streak_emoji`, `streak_viewer_hidden` (a JSON array of daily-task **uids** — not ids, since settings sync to nodes where the ids differ — whose tasks the Streak Viewer keeps out of the calendar tint; that is why `GET /daily` returns `uid`). `seeded` is internal and filtered out of `GET /settings` by `INTERNAL_KEYS` in `routers/settings.py`.
+- **Undo/redo** (`history.py`, `routers/history.py`, `004_history.sql`): the task and completion routes record before/after rows in `change_history` in the same transaction as the write (`history.transaction()`, which also serialises them), and `POST /undo` / `/redo` step through it. A new route that changes tasks or completions must record too, or Ctrl+Z will skip it and undo something older. The app undoes the newest change whoever made it, Claude (`X-Streak-Client: claude`) only its own; a change whose fields were edited again since answers 409. The table is per-node and never synced: a restored task keeps its local `id` but gets a **new `uid`**, because reviving a tombstoned uid would raise a conflict on the other nodes.
 - `GET /api/health` exists for the failover probes and must stay cheap and unauthenticated-friendly.
 - `projects` is scaffolding for a future feature: the table, the FK on `tasks.project_id` and the sync registry entry all exist, but no route creates one.
 
@@ -119,6 +120,7 @@ Details that bite:
 ### Frontend conventions (task app, `frontend/src/`)
 
 - One `App.jsx` owns all state; loads everything via `syncAll()` (one `Promise.all` over every endpoint) and polls every 5 s. The poll **pauses while a modal is open or a drag is active** (refs `modalRef`/`draggingRef`, the latter fed by `onDragActive` on `Calendar`/`DayTaskList`) — any new overlay that live-edits data should do the same. Writes are optimistic; on failure: `notifyError(...)` + `syncAll()`. **Never `alert()`** — `notify.js` feeds one non-blocking `ErrorToast` (a repeat of the same message bumps a ×N counter, a new one replaces it), because on a slow connection several failures land together and each alert queued behind the last. Buttons that fire a write on a slow link need their own in-flight guard (the modal's `saving`/`deleting` refs). `api.syncStatus()` is wrapped in `.catch(() => null)` so an older backend can't take the whole poll down.
+- **Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z** (`undo.js`, the listener in `App.jsx`): off in text fields (checkboxes don't count) and while a modal, the tour or a drag is active. `api.undo`/`redo` wait for every write in flight, because the UI is optimistic and the key can beat the save it is meant to undo.
 - `api.js` reloads the page on any 401, so an expired oauth2-proxy session turns into a login redirect instead of a poll that fails silently forever. Errors carry `err.status` for callers that recover from a specific one.
 - `tasks.js` re-derives order client-side (`orderTasks`: due_date, position, id) because optimistic mutations break arrival order. `applyVisibleOrder` deals hidden ("hide done") rows back into their slots on reorder — the endpoint renumbers a whole day, so sending only the visible ids would strand the hidden ones on stale positions.
 - `notes.js`: task notes/checklists are plain text with markdown-style `- [ ]` / `- [x]` lines — the same encoding used by sticky notes and Streak Notes pages, so the same note renders everywhere. `NotesEditor.jsx` is shared by the task modal and the sticky pad (`toolbar={false}` + `toggleRef` let the sticky pad supply its own ✓ button).
@@ -160,9 +162,9 @@ A chat with only one participant: every item is "sent" and sits on the right. Al
 
 ### MCP server (`mcp/`)
 
-Lets Claude (Duet, claude.ai, Claude Code) read this node, and add tasks to it, through a custom connector. `app/server.py` holds the tools, `app/shape.py` the pure row-to-answer functions, `app/streak.py` the HTTP client, `app/main.py` the key check.
+Lets Claude (Duet, claude.ai, Claude Code) read this node, and add, edit and delete its tasks, through a custom connector. `app/server.py` holds the tools, `app/shape.py` the pure row-to-answer functions, `app/streak.py` the HTTP client, `app/main.py` the key check.
 
-- **One write, `create_task`**: everything else in `streak.py` goes through `_get`. The write is its own function that can only POST `/api/tasks`; there is deliberately no general send helper, so no tool can edit or delete. Keep it that way: another write tool is a deliberate decision, needs `writes=True` in its `@tool(...)`, and must not be retried automatically (a repeated POST adds a second task). The server goes through the task and notes APIs, not Postgres or the notebook directory, so it holds no database password and never re-implements the streak or path rules.
+- **Writes reach calendar tasks only**: `create_task`, `update_task`, `delete_task` and `undo` all go through `streak._write`, which nothing else may use; everything else is `_get`. It sends `X-Streak-Client: claude`, which is what limits Claude's undo to its own changes. Letting Claude change habits, notes or anything else is a deliberate decision, not an addition to the list. A write must be marked in its `@tool(...)` (`writes`, `destructive`, `idempotent`; clients decide from these when to ask) and must never be retried automatically (a repeated POST adds a second task). `PUT /tasks/{id}` replaces every field, so `update_task` reads the row first and sends it back whole, and `DELETE` answers ok for an id that doesn't exist, so `delete_task` looks it up first. The server goes through the task and notes APIs, not Postgres or the notebook directory, so it holds no database password and never re-implements the streak or path rules.
 - The key check is all that stands between the public Funnel URL and the data, since oauth2-proxy skips this path. Keep the skip pattern anchored to exactly `/api/mcp`.
 - Opt-in through a compose profile, so companion nodes neither build nor run it. Run it on the host only. Streak Send is left out on purpose: its "Clear history deletes the only copy" would stop being true.
 - `today` comes from `MCP_TIMEZONE`, because there is no browser to send a local date.

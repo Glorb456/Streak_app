@@ -1,7 +1,8 @@
 # Streak MCP server
 
 Lets Claude read your Streak data from the host (tasks, daily habits and the
-streak, and the notebook) and add tasks to the calendar. It works with Claude Duet and any other Claude app
+streak, and the notebook) and add, edit and delete calendar tasks. It works with
+Claude Duet and any other Claude app
 that takes a custom connector (claude.ai, the desktop and phone apps, Claude
 Code).
 
@@ -24,11 +25,17 @@ It reads the live data on every call. Nothing is copied, cached or stored.
 | `read_note` | One page in full |
 | `search` | Tasks and pages containing some text |
 | `create_task` | Adds one task, with optional day (default today), notes and category; returns it as saved |
+| `update_task` | Changes one task's text, day, notes, category or done state; returns it before and after |
+| `delete_task` | Deletes one task; returns it as it was |
+| `undo` | Takes back the last change Claude made with the three tools above; repeat to go further back |
 
-`create_task` is the only tool that changes anything. The server has no code that
-edits or deletes: apart from that one request, it only sends GETs. A task Claude
-adds shows up at the top of its day and syncs to your other nodes like any other;
-change or remove it in the app. Hand-drawn pages are listed but have no text to
+The last four are the only tools that change anything, and they only reach
+calendar tasks: habits, categories, settings and notes are read-only here.
+Changes sync to your other nodes like any made in the app, and can be undone for
+a day: Claude can undo its own, never yours, and Ctrl+Z
+in the app undoes either. Consider keeping edits and deletes on "ask first" in
+Claude's connector settings all the same.
+Hand-drawn pages are listed but have no text to
 read. Streak Send is not exposed.
 
 ## Turn it on
@@ -76,7 +83,7 @@ claude mcp add --transport http streak https://<your-funnel-host>/api/mcp \
 
 - **The key is the only lock.** Google login can't cover this path, because
   Claude's servers can't sign in as you. Anyone with the key can read every task
-  and note, and add tasks, so use a long random one and keep it out of the URL.
+  and note, and add, change or delete tasks, so use a long random one and keep it out of the URL.
 - **To revoke it**, change `MCP_TOKEN` and run `docker compose up -d mcp`. Claude
   doesn't let you edit a connector's key, so remove the connector and add it
   again.

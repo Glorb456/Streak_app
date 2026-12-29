@@ -2000,3 +2000,45 @@ Claude can now add a task to the calendar, as well as read.
 
 - 30 MCP tests pass (4 new) against the real backends.
 - **Not verified:** the live deployment, and calling the tool from Claude itself.
+
+# 2026-12-28 — MCP server: `update_task` and `delete_task`
+
+Claude can now edit, tick off, move and delete calendar tasks, as well as add
+them. Habits and notes stay read-only.
+
+- **Task ids in answers.** Every task the tools return now carries its `id`,
+  which is what the two new tools take.
+- **`update_task`** changes only the fields it is given and returns the task
+  before and after. The API's PUT replaces the whole row, so the tool reads the
+  task first; an edit made in the app in between those two requests is lost.
+- **`delete_task`** is permanent. It returns the deleted task, and an unknown id
+  is an error rather than a silent success.
+- All writes go through one helper that only addresses `/api/tasks`. Both new
+  tools are annotated destructive, so clients can ask before calling them.
+- **`MCP_TOKEN` now grants** editing and deleting tasks.
+
+## Verification
+
+- 35 MCP tests pass (5 new) against the real backends.
+- **Not verified:** the live deployment, and calling the tools from Claude itself.
+
+# 2026-12-28 — Undo and redo, in the app and for Claude
+
+- **App:** Ctrl+Z undoes, Ctrl+Y and Ctrl+Shift+Z redo, for tasks (add, edit,
+  tick, move, reorder, delete) and daily-task ticks. A message says what was
+  undone. Deleting a task shows an Undo button, which also covers phones.
+- **Claude:** a new MCP tool, `undo`, takes back its own changes only.
+- **How:** the server keeps the history (`change_history`, one day, never synced),
+  so it spans devices, and Ctrl+Z also reaches what Claude did. An undo that would
+  overwrite a newer edit is refused. A restored task gets a new sync uid, so other
+  nodes don't flag a conflict.
+- **Not covered:** settings, categories, creating or removing daily tasks, notes.
+- **Update path:** one new table, created at startup; no new `.env` names. The new
+  frontend and `mcp` need the new backend, so rebuild them together.
+
+## Verification
+
+- 115 backend tests (17 new), 155 frontend (7 new), 38 MCP (3 new), clean build.
+- Playwright on a throwaway stack: the three key combinations, the Undo button on
+  desktop and phone, typing left alone, and Ctrl+Z pressed before a slow save lands.
+- **Not verified:** the live deployment, and calling `undo` from Claude itself.

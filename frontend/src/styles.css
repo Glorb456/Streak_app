@@ -1592,6 +1592,14 @@ body {
   cursor: pointer;
 }
 .error-toast button:hover { background: rgba(255, 255, 255, 0.1); }
+.error-toast.info { border-color: #3f3f3f; background: #262626; color: #e6e6e6; }
+.error-toast .toast-action {
+  width: auto;
+  padding: 0 10px;
+  color: #7ab8ff;
+  font-size: 14px;
+  font-weight: 600;
+}
 
 /* ---------- first-run tour ---------- */
 .tour-backdrop {

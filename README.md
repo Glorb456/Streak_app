@@ -33,7 +33,7 @@ notes/      Streak Notes — a second, independent app (see notes/README.md)
 send/       Streak Send's API — text and files between devices; its UI is a
             panel in frontend/ (send/README.md)
 mcp/        Optional connector that lets Claude read your tasks, habits
-            and notes from the host, and add tasks; off by default (mcp/README.md)
+            and notes from the host, and change tasks; off by default (mcp/README.md)
 ```
 
 - **Sync**: the app loads everything once, the blue Sync button re-fetches,
@@ -60,6 +60,13 @@ mcp/        Optional connector that lets Claude read your tasks, habits
   where the two pickers share a tab row and clicking into the notes expands
   them over the picker. Either way the first click outside collapses the notes
   and the second closes the task.
+- **Undo and redo**: Ctrl+Z takes back the last change to a task (adding,
+  editing, ticking, moving, reordering, deleting) or a daily-task tick; Ctrl+Y or
+  Ctrl+Shift+Z puts it back (Cmd on a Mac). It is one history for all your
+  devices and for Claude, going back a day, and a message says what was undone.
+  Deleting a task also shows an **Undo** button, which is how to do it on a
+  phone. Not covered: settings, categories, adding or removing daily tasks, and
+  notes. While you are typing, the keys undo your typing as usual.
 - **Hide done**: the toggle beside Sync hides completed tasks from the calendar
   and the mobile day list. The choice is stored server-side, so it follows you
   between the desktop and the phone.

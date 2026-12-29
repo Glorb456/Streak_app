@@ -105,7 +105,7 @@ def test_list_tasks_range_status_and_category(api, call):
     d = dt.date(2026, 3, 2)
     cat = api.post(f"{TASKS}/categories", json={"name": "Physics"}).json()
     try:
-        add_task(api, "lab", d, category_id=cat["id"], notes="- [ ] goggles")
+        lab = add_task(api, "lab", d, category_id=cat["id"], notes="- [ ] goggles")
         add_task(api, "essay", d, done=True)
         add_task(api, "outside", d + 2 * DAY)
 
@@ -113,7 +113,7 @@ def test_list_tasks_range_status_and_category(api, call):
         assert both["total"] == 2 and "truncated" not in both
         only_open = call("list_tasks", start="2026-03-02", end="2026-03-03", status="open")
         assert only_open["tasks"] == [{
-            "date": "2026-03-02", "task": "lab", "done": False,
+            "id": lab["id"], "date": "2026-03-02", "task": "lab", "done": False,
             "category": "Physics", "notes": "- [ ] goggles",
         }]
         done = call("list_tasks", start="2026-03-02", end="2026-03-03", status="done")
@@ -154,11 +154,11 @@ def test_create_task_saves_every_field(api, call):
             "create_task", task="  Finish\n lab ", date="2026-03-02",
             notes="- [ ] graphs\n- [ ] error bars\n", category="physics",
         )
+        rows = on_day(api, "2026-03-02")
         assert r == {"created": {
-            "date": "2026-03-02", "task": "Finish lab", "done": False,
+            "id": rows[0]["id"], "date": "2026-03-02", "task": "Finish lab", "done": False,
             "category": "Physics", "notes": "- [ ] graphs\n- [ ] error bars",
         }}
-        rows = on_day(api, "2026-03-02")
         assert [t["description"] for t in rows] == ["Finish lab", "already there"]
         assert rows[0]["category_id"] == cat["id"]
         assert rows[0]["notes"] == "- [ ] graphs\n- [ ] error bars"
@@ -168,7 +168,10 @@ def test_create_task_saves_every_field(api, call):
 
 def test_create_task_defaults_to_today(api, call):
     r = call("create_task", task="Buy milk")
-    assert r == {"created": {"date": today().isoformat(), "task": "Buy milk", "done": False}}
+    (row,) = on_day(api, today().isoformat())
+    assert r == {"created": {
+        "id": row["id"], "date": today().isoformat(), "task": "Buy milk", "done": False,
+    }}
     assert names(call("get_overview")["tasks_today"]) == ["Buy milk"]
 
 
@@ -184,13 +187,115 @@ def test_create_task_adds_nothing_when_refused(api, call_error):
     ).json() == []
 
 
-def test_unconfirmed_create_says_to_check_first(monkeypatch):
+def test_unconfirmed_write_says_to_check_first(monkeypatch):
     async def lost(*args, **kwargs):
         raise httpx2.ReadTimeout("no answer")
 
-    monkeypatch.setattr(httpx2.AsyncClient, "post", lost)
-    with pytest.raises(ToolError, match="may still have been added"):
+    monkeypatch.setattr(httpx2.AsyncClient, "request", lost)
+    with pytest.raises(ToolError, match="may still have been made"):
         asyncio.run(streak.create_task(today(), "x", "", None))
+
+
+# ------------------------------------------------- update_task, delete_task
+
+def test_update_task_changes_only_what_was_asked(api, call):
+    cat = api.post(f"{TASKS}/categories", json={"name": "Physics"}).json()
+    try:
+        row = add_task(api, "lab", dt.date(2026, 3, 2), notes="- [ ] a", category_id=cat["id"])
+        add_task(api, "other", dt.date(2026, 3, 2))
+        was = {
+            "id": row["id"], "date": "2026-03-02", "task": "lab", "done": False,
+            "category": "Physics", "notes": "- [ ] a",
+        }
+        # The id Claude is given by a read is the one a write takes.
+        (hit,) = call("search", query="lab")["tasks"]
+        assert hit == was
+
+        r = call("update_task", task_id=hit["id"], done=True)
+        assert r == {"before": was, "after": was | {"done": True}}
+        r = call("update_task", task_id=hit["id"], date="2026-03-05", task="lab 2")
+        now = was | {"done": True, "date": "2026-03-05", "task": "lab 2"}
+        assert r["after"] == now
+        assert call("list_tasks", start="2026-03-05", end="2026-03-05")["tasks"] == [now]
+        assert names(call("list_tasks", start="2026-03-02", end="2026-03-02")["tasks"]) == ["other"]
+    finally:
+        api.delete(f"{TASKS}/categories/{cat['id']}")
+
+
+def test_update_task_can_reopen_and_clear(api, call):
+    cat = api.post(f"{TASKS}/categories", json={"name": "Physics"}).json()
+    try:
+        d = dt.date(2026, 3, 2)
+        row = add_task(api, "lab", d, done=True, notes="n", category_id=cat["id"])
+        call("update_task", task_id=row["id"], done=False, notes="", category="")
+        (saved,) = on_day(api, "2026-03-02")
+        assert (saved["done"], saved["notes"], saved["category_id"]) == (False, "", None)
+        call("update_task", task_id=row["id"], category="physics")
+        assert on_day(api, "2026-03-02")[0]["category_id"] == cat["id"]
+    finally:
+        api.delete(f"{TASKS}/categories/{cat['id']}")
+
+
+def test_refused_update_changes_nothing(api, call_error):
+    row = add_task(api, "lab", dt.date(2026, 3, 2))
+    before = on_day(api, "2026-03-02")
+    assert "Say what to change" in call_error("update_task", task_id=row["id"])
+    assert "some text" in call_error("update_task", task_id=row["id"], task=" ")
+    assert "No such category" in call_error(
+        "update_task", task_id=row["id"], done=True, category="nope"
+    )
+    assert on_day(api, "2026-03-02") == before
+
+
+def test_delete_task_removes_only_that_one(api, call):
+    row = add_task(api, "gone", dt.date(2026, 3, 2), notes="n")
+    add_task(api, "stays", dt.date(2026, 3, 2))
+    assert call("delete_task", task_id=row["id"]) == {"deleted": {
+        "id": row["id"], "date": "2026-03-02", "task": "gone", "done": False, "notes": "n",
+    }}
+    assert [t["description"] for t in on_day(api, "2026-03-02")] == ["stays"]
+
+
+def test_unknown_task_id_is_an_error(api, call_error):
+    row = add_task(api, "gone", dt.date(2026, 3, 2))
+    api.delete(f"{TASKS}/tasks/{row['id']}")
+    assert "No task with that id" in call_error("update_task", task_id=row["id"], done=True)
+    # The API itself answers ok here; Claude should hear that nothing happened.
+    assert "No task with that id" in call_error("delete_task", task_id=row["id"])
+
+
+# -------------------------------------------------------------------- undo
+
+def test_undo_takes_back_claudes_changes_one_by_one(api, call):
+    made = call("create_task", task="lab", date="2026-03-02")["created"]
+    changed = call("update_task", task_id=made["id"], notes="n", done=True)["after"]
+    call("delete_task", task_id=made["id"])
+
+    assert call("undo") == {"undone": "delete", "task": "lab", "now": changed}
+    assert call("undo") == {"undone": "update", "task": "lab", "now": made}
+    assert call("undo") == {"undone": "create", "task": "lab", "now": "removed"}
+    assert on_day(api, "2026-03-02") == []
+
+
+def test_undo_leaves_the_users_changes_alone(api, call, call_error):
+    made = call("create_task", task="lab", date="2026-03-02")["created"]
+    add_task(api, "mine", dt.date(2026, 3, 2))
+    assert call("undo")["task"] == "lab"
+    assert names(call("list_tasks", start="2026-03-02", end="2026-03-02")["tasks"]) == ["mine"]
+
+    made = call("create_task", task="lab", date="2026-03-02")["created"]
+    row = next(t for t in on_day(api, "2026-03-02") if t["id"] == made["id"])
+    api.put(f"{TASKS}/tasks/{made['id']}", json=row | {"notes": "mine too"})
+    assert "changed again since" in call_error("undo")
+    assert len(on_day(api, "2026-03-02")) == 2
+
+
+def test_the_user_can_undo_what_claude_did(api, call):
+    made = call("create_task", task="lab", date="2026-03-02")["created"]
+    call("delete_task", task_id=made["id"])
+    r = api.post(f"{TASKS}/undo").json()
+    assert (r["source"], r["kind"]) == ("claude", "delete")
+    assert [t["id"] for t in on_day(api, "2026-03-02")] == [made["id"]]
 
 
 # ------------------------------------------------------------------ habits

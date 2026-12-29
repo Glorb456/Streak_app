@@ -1,4 +1,4 @@
-async function req(path, opts = {}) {
+async function send(path, opts = {}) {
   const res = await fetch(`/api${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...opts,
@@ -25,6 +25,33 @@ async function req(path, opts = {}) {
   return res.json()
 }
 
+// Writes still on their way. The screen updates before the server answers, so
+// Ctrl+Z straight after a tick has to wait for that tick to land, or it would
+// undo whatever came before it.
+const inFlight = new Set()
+
+function req(path, opts = {}) {
+  const p = send(path, opts)
+  if (opts.method && opts.method !== 'GET') {
+    const done = () => inFlight.delete(p)
+    inFlight.add(p)
+    p.then(done, done)
+  }
+  return p
+}
+
+// One undo or redo at a time, in the order asked for.
+let lastStep = Promise.resolve()
+
+function step(path) {
+  const p = lastStep.then(async () => {
+    await Promise.allSettled([...inFlight])
+    return req(path, { method: 'POST' })
+  })
+  lastStep = p.catch(() => {})
+  return p
+}
+
 export const api = {
   categories: () => req('/categories'),
   createCategory: (body) => req('/categories', { method: 'POST', body: JSON.stringify(body) }),
@@ -40,6 +67,11 @@ export const api = {
   // now stands.
   reorderTasks: (due_date, ids) =>
     req('/tasks/reorder', { method: 'PUT', body: JSON.stringify({ due_date, ids }) }),
+
+  // The latest change to a task or a daily tick, from any device or Claude.
+  // `entry` names one change instead: the `change` a delete answered with.
+  undo: (entry) => step(`/undo${entry ? `?entry=${entry}` : ''}`),
+  redo: () => step('/redo'),
 
   dailyTasks: () => req('/daily'),
   // Takes the caller's local date: the server checks the new task off on every
