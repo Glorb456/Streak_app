@@ -1,10 +1,11 @@
-"""Read-only client for the two Streak APIs.
+"""Client for the two Streak APIs: reads, plus one write.
 
-Everything this server knows comes through `_get`, and there is deliberately no
-counterpart for any other method: that is what makes the MCP server read-only,
-whatever a tool does. Going through the APIs rather than straight to Postgres
-also means there is no database password here and no second copy of the streak
-rules or the notebook's path checks.
+Everything this server knows comes through `_get`. The only thing it can change
+goes through `create_task`, which can add a task and nothing else. There is
+deliberately no general "send" helper, so no tool can edit or delete what is
+already there. Going through the APIs rather than straight to Postgres also
+means there is no database password here and no second copy of the streak rules
+or the notebook's path checks.
 """
 import asyncio
 import datetime as dt
@@ -38,6 +39,28 @@ async def tasks(start: dt.date, end: dt.date) -> list[dict]:
     return await _get(
         f"{TASKS_URL}/api/tasks", {"start": start.isoformat(), "end": end.isoformat()}
     )
+
+
+async def create_task(
+    day: dt.date, description: str, notes: str, category_id: int | None
+) -> dict:
+    """The only write. Never retried: a repeated POST would add a second task."""
+    body = {
+        "description": description, "notes": notes,
+        "category_id": category_id, "due_date": day.isoformat(),
+    }
+    try:
+        async with httpx2.AsyncClient(timeout=15) as http:
+            r = await http.post(f"{TASKS_URL}/api/tasks", json=body)
+    except httpx2.HTTPError as e:
+        # A timeout can land after the row was committed.
+        raise ToolError(
+            f"Streak did not confirm the task ({type(e).__name__}). It may still "
+            "have been added: check with list_tasks before trying again."
+        )
+    if r.status_code != 200:
+        raise ToolError(f"Streak did not add the task (HTTP {r.status_code}).")
+    return r.json()
 
 
 async def categories() -> dict[int, str]:

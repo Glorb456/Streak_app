@@ -1981,3 +1981,22 @@ in `mcp/README.md`.
 - `docker compose config` under Compose 2.24.6, with and without the profile.
 - **Not verified:** the live deployment, the Funnel, and adding the connector in
   Claude itself.
+
+# 2026-12-28 — MCP server: `create_task`
+
+Claude can now add a task to the calendar, as well as read.
+
+- **One narrow write.** `create_task(task, date, notes, category)` posts to the
+  existing `POST /api/tasks`. `date` defaults to today in `MCP_TIMEZONE`;
+  `category` is matched by name and must already exist. There is still no code
+  that edits or deletes, and no general send helper to build it from.
+- **Never retried.** If the backend's answer is lost, the error says the task may
+  have been added and to check first, since a second POST adds a second task.
+- **The key now grants more.** Whoever holds `MCP_TOKEN` can add tasks too.
+- The tool is annotated as a non-read-only, non-idempotent write, so clients can
+  ask before calling it.
+
+## Verification
+
+- 30 MCP tests pass (4 new) against the real backends.
+- **Not verified:** the live deployment, and calling the tool from Claude itself.

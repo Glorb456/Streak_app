@@ -48,7 +48,7 @@ cd notes && docker compose -f docker-compose.test.yml up --build \
 cd send && docker compose -f docker-compose.test.yml up --build \
     --abort-on-container-exit --exit-code-from backend-tests
 
-# MCP server tests — 26 tests, end to end: the real server in front of the real
+# MCP server tests — 30 tests, end to end: the real server in front of the real
 # task and notes backends; must run from mcp/
 cd mcp && docker compose -f docker-compose.test.yml up --build \
     --abort-on-container-exit --exit-code-from mcp-tests
@@ -74,7 +74,7 @@ Two frontends and three APIs, one origin:
 /api/notes/  notes/backend/   FastAPI over plain files in notes/notebook/ — NO database
 /send/       (redirect)       302 → /?send, which opens the Send panel in the task app
 /api/send/   send/backend/    FastAPI over plain files in the streak_send volume — NO database
-/api/mcp     mcp/             Read-only MCP server for Claude; opt-in (COMPOSE_PROFILES=mcp)
+/api/mcp     mcp/             MCP server for Claude: reads, plus create_task; opt-in (COMPOSE_PROFILES=mcp)
 ```
 
 `frontend/nginx.conf` is the single router. nginx matches the longest prefix, so `location /api/notes/` and `/api/send/` win over `/api/` without any app knowing about the others, and `location /notes/` proxies with a trailing slash so that container serves ordinary root-relative paths (its Vite `base` is `/notes/` to match). Send had its own `send-frontend` container the same way until 2026-11; nodes that pulled past that may still have it running as an orphan (`docker compose up -d --remove-orphans` drops it). `absolute_redirect off` keeps the bare `/notes` → `/notes/` redirects relative. An absolute one is built from the container's own `http://…:80` and dropped `:3000` and the Funnel's https. **Every compose file that builds `./frontend` must define every upstream nginx.conf names** (`docker-compose.mirror.yml` included), because nginx refuses to start when a `proxy_pass` host doesn't resolve. The one exception is `/api/mcp`: its host sits in a variable, resolved per request, so a node without the `mcp` container just answers 502 there.
@@ -160,9 +160,9 @@ A chat with only one participant: every item is "sent" and sits on the right. Al
 
 ### MCP server (`mcp/`)
 
-Lets Claude (Duet, claude.ai, Claude Code) read this node through a custom connector. `app/server.py` holds the tools, `app/shape.py` the pure row-to-answer functions, `app/streak.py` the HTTP client, `app/main.py` the key check.
+Lets Claude (Duet, claude.ai, Claude Code) read this node, and add tasks to it, through a custom connector. `app/server.py` holds the tools, `app/shape.py` the pure row-to-answer functions, `app/streak.py` the HTTP client, `app/main.py` the key check.
 
-- **Read-only by construction**: `streak.py` has a single `_get` and no way to send anything else. It reads the task and notes APIs, not Postgres or the notebook directory, so it holds no database password and never re-implements the streak or path rules. A write tool would be a deliberate change to that, not an addition to the list.
+- **One write, `create_task`**: everything else in `streak.py` goes through `_get`. The write is its own function that can only POST `/api/tasks`; there is deliberately no general send helper, so no tool can edit or delete. Keep it that way: another write tool is a deliberate decision, needs `writes=True` in its `@tool(...)`, and must not be retried automatically (a repeated POST adds a second task). The server goes through the task and notes APIs, not Postgres or the notebook directory, so it holds no database password and never re-implements the streak or path rules.
 - The key check is all that stands between the public Funnel URL and the data, since oauth2-proxy skips this path. Keep the skip pattern anchored to exactly `/api/mcp`.
 - Opt-in through a compose profile, so companion nodes neither build nor run it. Run it on the host only. Streak Send is left out on purpose: its "Clear history deletes the only copy" would stop being true.
 - `today` comes from `MCP_TIMEZONE`, because there is no browser to send a local date.

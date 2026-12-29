@@ -108,8 +108,8 @@ services:
       # the checkout to gitignore, no uid to match.
       - streak_send:/data
 
-  # Read-only MCP server: lets Claude (Duet, or any Claude app with a custom
-  # connector) read the tasks, habits and notes on this node. See mcp/README.md.
+  # MCP server: lets Claude (Duet, or any Claude app with a custom
+  # connector) read the tasks, habits and notes on this node, and add tasks. See mcp/README.md.
   # Off unless .env says COMPOSE_PROFILES=mcp: without the profile compose
   # neither builds nor starts it, so other nodes never notice it exists.
   # Enable it on the host only, which is the copy every other node syncs to.

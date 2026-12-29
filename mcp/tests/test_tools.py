@@ -1,6 +1,12 @@
 """The tools, against real data in the real backends."""
+import asyncio
 import datetime as dt
 
+import httpx2
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
+
+from app import streak
 from app.server import MAX_HITS, MAX_TASKS, PAGE_CHARS, today
 from conftest import NOTES, TASKS
 
@@ -132,6 +138,59 @@ def test_list_tasks_says_when_it_is_cut(api, call):
     r = call("list_tasks", start="2026-04-01", end="2026-04-01")
     assert (r["total"], len(r["tasks"])) == (MAX_TASKS + 1, MAX_TASKS)
     assert "truncated" in r
+
+
+# ------------------------------------------------------------- create_task
+
+def on_day(api, day):
+    return api.get(f"{TASKS}/tasks", params={"start": day, "end": day}).json()
+
+
+def test_create_task_saves_every_field(api, call):
+    cat = api.post(f"{TASKS}/categories", json={"name": "Physics"}).json()
+    try:
+        add_task(api, "already there", dt.date(2026, 3, 2))
+        r = call(
+            "create_task", task="  Finish\n lab ", date="2026-03-02",
+            notes="- [ ] graphs\n- [ ] error bars\n", category="physics",
+        )
+        assert r == {"created": {
+            "date": "2026-03-02", "task": "Finish lab", "done": False,
+            "category": "Physics", "notes": "- [ ] graphs\n- [ ] error bars",
+        }}
+        rows = on_day(api, "2026-03-02")
+        assert [t["description"] for t in rows] == ["Finish lab", "already there"]
+        assert rows[0]["category_id"] == cat["id"]
+        assert rows[0]["notes"] == "- [ ] graphs\n- [ ] error bars"
+    finally:
+        api.delete(f"{TASKS}/categories/{cat['id']}")
+
+
+def test_create_task_defaults_to_today(api, call):
+    r = call("create_task", task="Buy milk")
+    assert r == {"created": {"date": today().isoformat(), "task": "Buy milk", "done": False}}
+    assert names(call("get_overview")["tasks_today"]) == ["Buy milk"]
+
+
+def test_create_task_adds_nothing_when_refused(api, call_error):
+    assert "No such category" in call_error(
+        "create_task", task="x", date="2026-03-02", category="nope"
+    )
+    assert "some text" in call_error("create_task", task=" \n ", date="2026-03-02")
+    call_error("create_task", task="x" * 501, date="2026-03-02")
+    call_error("create_task", task="x", date="next tuesday")
+    assert api.get(
+        f"{TASKS}/tasks", params={"start": "1970-01-01", "end": "9999-12-31"}
+    ).json() == []
+
+
+def test_unconfirmed_create_says_to_check_first(monkeypatch):
+    async def lost(*args, **kwargs):
+        raise httpx2.ReadTimeout("no answer")
+
+    monkeypatch.setattr(httpx2.AsyncClient, "post", lost)
+    with pytest.raises(ToolError, match="may still have been added"):
+        asyncio.run(streak.create_task(today(), "x", "", None))
 
 
 # ------------------------------------------------------------------ habits

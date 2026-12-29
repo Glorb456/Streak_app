@@ -32,8 +32,8 @@ db          PostgreSQL 16, data in the streak_pgdata volume
 notes/      Streak Notes — a second, independent app (see notes/README.md)
 send/       Streak Send's API — text and files between devices; its UI is a
             panel in frontend/ (send/README.md)
-mcp/        Optional read-only connector that lets Claude read your tasks,
-            habits and notes from the host; off by default (mcp/README.md)
+mcp/        Optional connector that lets Claude read your tasks, habits
+            and notes from the host, and add tasks; off by default (mcp/README.md)
 ```
 
 - **Sync**: the app loads everything once, the blue Sync button re-fetches,

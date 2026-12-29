@@ -1,4 +1,4 @@
-"""Who gets in, and that what they get is read-only."""
+"""Who gets in, and that all they can change is adding a task."""
 import asyncio
 
 import httpx2
@@ -57,11 +57,15 @@ def test_no_key_configured_refuses_everything():
     assert asyncio.run(go({"X-API-Key": ""})) == 403
 
 
-def test_every_tool_is_marked_read_only():
+def test_only_create_task_is_marked_as_a_write():
     tools = with_client(lambda c: c.list_tools()).tools
     assert {t.name for t in tools} == {
         "get_overview", "list_tasks", "get_habits", "list_notes", "read_note", "search",
+        "create_task",
     }
     for t in tools:
-        assert t.annotations.read_only_hint is True, t.name
+        reads = t.name != "create_task"
+        assert t.annotations.read_only_hint is reads, t.name
+        assert t.annotations.idempotent_hint is reads, t.name
+        assert t.annotations.destructive_hint is False, t.name
         assert t.description and t.title
